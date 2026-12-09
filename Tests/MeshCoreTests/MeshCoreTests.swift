@@ -138,6 +138,57 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertNil(PaymentLinks.chunks(tooLong, limit: 255))
     }
 
+    func testPocketWalletSendsExactNotes() throws {
+        let c = "02" + String(repeating: "ab", count: 32)
+        let one = CashuProof(id: "00ad268c4d1f5826", amount: 1, secret: "one", c: c)
+        let four = CashuProof(id: "00ad268c4d1f5826", amount: 4, secret: "four", c: c)
+        let mint = "https://mint.example.com"
+        func token(_ proofs: [CashuProof], memo: String? = nil) -> CashuToken {
+            CashuToken(mintURL: mint, unit: "sat", memo: memo, proofs: proofs)
+        }
+        let encoded = try CashuCodec.encodeV4(token([one, four], memo: "coffee"))
+        let decoded = try CashuCodec.decode(encoded)
+        XCTAssertEqual(decoded.count, 1)
+        XCTAssertEqual(decoded[0].mintURL, mint)
+        XCTAssertEqual(decoded[0].memo, "coffee")
+        XCTAssertEqual(decoded[0].proofs.map(\.amount).sorted(), [1, 4])
+        XCTAssertEqual(decoded[0].proofs[0].c, c)
+
+        var wallet = PocketWallet()
+        XCTAssertEqual(try wallet.claim(encoded), .saved(amount: 5, unit: "sat"))
+        XCTAssertEqual(try wallet.claim("cashu:\(encoded)"), .alreadySaved)
+        XCTAssertTrue(wallet.contains(encoded))
+        XCTAssertEqual(wallet.spendable(), 5)
+        XCTAssertThrowsError(try wallet.send(amount: 3, memo: nil, maxUTF8Bytes: 255)) { error in
+            XCTAssertEqual(error as? PocketWalletError, .noExactProofs(available: 5, requested: 3))
+        }
+
+        let sent = try wallet.send(amount: 4, memo: nil, maxUTF8Bytes: 255)
+        XCTAssertEqual(try CashuCodec.decode(sent)[0].amount, 4)
+        XCTAssertEqual(wallet.spendable(), 1)
+        XCTAssertThrowsError(try wallet.send(amount: 4, memo: nil, maxUTF8Bytes: 255)) { error in
+            XCTAssertEqual(error as? PocketWalletError, .insufficient(available: 1, requested: 4))
+        }
+
+        let v3JSON = #"{"token":[{"mint":"https://mint.example.com/","proofs":[{"id":"00ad268c4d1f5826","amount":2,"secret":"two","C":"\#(c)"}]}],"unit":"sat"}"#
+        let v3 = "cashuA" + Data(v3JSON.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        XCTAssertEqual(try wallet.claim(v3), .saved(amount: 2, unit: "sat"))
+        XCTAssertEqual(wallet.spendable(), 3)
+
+        let longMint = "https://mint.example.com/" + String(repeating: "a", count: 240)
+        let bulky = try CashuCodec.encodeV4(CashuToken(mintURL: longMint, unit: "sat", memo: nil, proofs: [one]))
+        var bulkyWallet = PocketWallet()
+        _ = try bulkyWallet.claim(bulky)
+        XCTAssertThrowsError(try bulkyWallet.send(amount: 1, memo: nil, maxUTF8Bytes: 255)) { error in
+            guard case PocketWalletError.tokenTooLong = error as? PocketWalletError else {
+                return XCTFail("expected a token that does not fit")
+            }
+        }
+    }
+
     func testPaymentRidesInsideEncryptedPacket() {
         let alice = node("Ada")
         let charlie = node("Chen")
