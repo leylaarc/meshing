@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import MeshCore
 import SwiftUI
@@ -11,11 +12,16 @@ final class AppModel: ObservableObject {
     let store: ChatStore
 
     private var mesh: BluetoothMesh?
-    private var activePeer: String?
+    /// Chat currently on screen. New messages for anyone else stay unread.
+    private var visibleChat: String?
     private var askedForNotifications = false
+    private var storeCancellable: AnyCancellable?
 
     init(store: ChatStore) {
         self.store = store
+        storeCancellable = store.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
         if store.hasNickname {
             startIfNeeded()
         }
@@ -28,6 +34,9 @@ final class AppModel: ObservableObject {
     func setScenePhase(_ phase: ScenePhase) {
         if phase == .active {
             store.expire()
+            if let visibleChat {
+                store.markRead(visibleChat)
+            }
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             if !askedForNotifications, mesh != nil {
                 askedForNotifications = true
@@ -76,7 +85,17 @@ final class AppModel: ObservableObject {
     func open(_ peer: NearbyPeer) {
         store.openThread(peerHex: peer.id, title: peer.nickname, fingerprint: peer.fingerprint)
         store.unarchiveThread(peer.id)
-        activePeer = peer.id
+    }
+
+    func beginViewing(_ peerHex: String) {
+        visibleChat = peerHex
+        store.markRead(peerHex)
+    }
+
+    func endViewing(_ peerHex: String) {
+        if visibleChat == peerHex {
+            visibleChat = nil
+        }
     }
 
     func send(text: String, to peerHex: String) {
@@ -139,7 +158,8 @@ final class AppModel: ObservableObject {
                     sentAt: chat.sentAt
                 )
             }
-            store.appendIncoming(peerHex: peerHex, title: title, message: message)
+            let onScreen = visibleChat == peerHex && UIApplication.shared.applicationState == .active
+            store.appendIncoming(peerHex: peerHex, title: title, message: message, markUnread: !onScreen)
             notify(title: title, body: message.text, id: message.id, peerHex: peerHex)
         case .delivery(let id, let status):
             store.updateStatus(messageID: id, status: status)

@@ -61,17 +61,19 @@ struct StoredThread: Codable, Identifiable, Equatable {
     var messages: [StoredMessage]
     var retention: String
     var archived: Bool
+    var unread: Int
 
     var lastMessage: StoredMessage? { messages.max(by: { $0.sentAt < $1.sentAt }) }
     var retentionRule: Retention { Retention(rawValue: retention) ?? .keep }
 
-    init(id: String, title: String, fingerprint: String, messages: [StoredMessage], retention: String = Retention.keep.rawValue, archived: Bool = false) {
+    init(id: String, title: String, fingerprint: String, messages: [StoredMessage], retention: String = Retention.keep.rawValue, archived: Bool = false, unread: Int = 0) {
         self.id = id
         self.title = title
         self.fingerprint = fingerprint
         self.messages = messages
         self.retention = retention
         self.archived = archived
+        self.unread = unread
     }
 
     init(from decoder: Decoder) throws {
@@ -82,10 +84,11 @@ struct StoredThread: Codable, Identifiable, Equatable {
         messages = try container.decode([StoredMessage].self, forKey: .messages)
         retention = try container.decodeIfPresent(String.self, forKey: .retention) ?? Retention.keep.rawValue
         archived = try container.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        unread = try container.decodeIfPresent(Int.self, forKey: .unread) ?? 0
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, fingerprint, messages, retention, archived
+        case id, title, fingerprint, messages, retention, archived, unread
     }
 
     func encode(to encoder: Encoder) throws {
@@ -96,6 +99,7 @@ struct StoredThread: Codable, Identifiable, Equatable {
         try container.encode(messages, forKey: .messages)
         try container.encode(retention, forKey: .retention)
         try container.encode(archived, forKey: .archived)
+        try container.encode(unread, forKey: .unread)
     }
 }
 
@@ -144,6 +148,7 @@ final class ChatStore: ObservableObject {
 
     var visibleThreads: [StoredThread] { threads.filter { !$0.archived } }
     var archivedThreads: [StoredThread] { threads.filter(\.archived) }
+    var archivedUnread: Int { archivedThreads.reduce(0) { $0 + $1.unread } }
 
     func deleteThread(_ peerHex: String) {
         threads.removeAll { $0.id == peerHex }
@@ -188,15 +193,25 @@ final class ChatStore: ObservableObject {
         save()
     }
 
-    func appendIncoming(peerHex: String, title: String, message: StoredMessage) {
+    func appendIncoming(peerHex: String, title: String, message: StoredMessage, markUnread: Bool = true) {
         guard !isBlocked(peerHex) else { return }
         openThread(peerHex: peerHex, title: title, fingerprint: thread(for: peerHex)?.fingerprint ?? "")
         guard let index = threads.firstIndex(where: { $0.id == peerHex }) else { return }
         guard !threads[index].messages.contains(where: { $0.id == message.id }) else { return }
         threads[index].messages.append(message)
         threads[index].archived = false
+        if markUnread {
+            threads[index].unread += 1
+        }
         let updated = threads.remove(at: index)
         threads.insert(updated, at: 0)
+        save()
+    }
+
+    func markRead(_ peerHex: String) {
+        guard let index = threads.firstIndex(where: { $0.id == peerHex }) else { return }
+        guard threads[index].unread != 0 else { return }
+        threads[index].unread = 0
         save()
     }
 
@@ -222,8 +237,11 @@ final class ChatStore: ObservableObject {
             let rule = threads[index].retentionRule
             guard rule == .day || rule == .week else { continue }
             let kept = threads[index].messages.filter { rule.keeps($0.sentAt, now: now) }
-            if kept.count != threads[index].messages.count {
+            let incomingLeft = kept.filter { !$0.outgoing }.count
+            let unread = min(threads[index].unread, incomingLeft)
+            if kept.count != threads[index].messages.count || unread != threads[index].unread {
                 threads[index].messages = kept
+                threads[index].unread = unread
                 changed = true
             }
         }
@@ -270,6 +288,7 @@ final class ChatStore: ObservableObject {
             guard thread.retentionRule == .session else { return thread }
             var copy = thread
             copy.messages = []
+            copy.unread = 0
             return copy
         }
         guard let data = try? JSONEncoder().encode(stored) else { return }
