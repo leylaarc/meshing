@@ -11,7 +11,22 @@ enum MeshingTheme {
     static let text = Color.white
     static let muted = Color(white: 0.62)
     static let line = Color.white.opacity(0.08)
+    static let unread = Color(red: 0.17, green: 0.42, blue: 0.93)
     static let screenInset: CGFloat = 20
+}
+
+struct UnreadBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(count > 99 ? "99+" : "\(count)")
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, count > 9 ? 5 : 0)
+            .frame(minWidth: 20, minHeight: 20)
+            .background(MeshingTheme.unread, in: Capsule())
+            .accessibilityLabel(count == 1 ? "1 new message" : "\(count) new messages")
+    }
 }
 
 struct Avatar: View {

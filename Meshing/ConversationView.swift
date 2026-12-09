@@ -84,6 +84,8 @@ struct ConversationView: View {
             Text("This chat is removed. Later messages from this phone stay hidden, and they are not told.")
         }
         .foregroundStyle(MeshingTheme.text)
+        .onAppear { model.beginViewing(peerHex) }
+        .onDisappear { model.endViewing(peerHex) }
         .sheet(isPresented: $showingRetention) {
             RetentionSheet(current: thread?.retentionRule ?? .keep) { choice in
                 model.store.setRetention(peerHex: peerHex, choice)

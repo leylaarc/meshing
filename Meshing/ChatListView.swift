@@ -166,9 +166,15 @@ struct ChatListView: View {
                     NavigationLink {
                         ArchivedChatsView(model: model)
                     } label: {
-                        Label("Archived", systemImage: "archivebox")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(MeshingTheme.text)
+                        HStack(spacing: 12) {
+                            Label("Archived", systemImage: "archivebox")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(MeshingTheme.text)
+                            Spacer(minLength: 8)
+                            if model.store.archivedUnread > 0 {
+                                UnreadBadge(count: model.store.archivedUnread)
+                            }
+                        }
                     }
                     .listRowBackground(MeshingTheme.surface)
                 }
@@ -228,41 +234,57 @@ struct ChatListView: View {
     }
 
     private func row(_ thread: StoredThread) -> some View {
+        ThreadRow(thread: thread, preview: messagePreview(thread.lastMessage))
+    }
+}
+
+private func messagePreview(_ message: StoredMessage?) -> String {
+    guard let message else { return "Say hello" }
+    if message.kind == "payment" { return "Payment on the way" }
+    return message.text
+}
+
+private struct ThreadRow: View {
+    let thread: StoredThread
+    let preview: String
+
+    var body: some View {
         HStack(spacing: 12) {
             Avatar(title: thread.title, size: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(thread.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(thread.unread > 0 ? .bold : .semibold))
                     .foregroundStyle(MeshingTheme.text)
-                Text(preview(thread.lastMessage))
-                    .font(.caption)
-                    .foregroundStyle(MeshingTheme.muted)
+                Text(preview)
+                    .font(.caption.weight(thread.unread > 0 ? .semibold : .regular))
+                    .foregroundStyle(thread.unread > 0 ? MeshingTheme.text : MeshingTheme.muted)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 4) {
                 if let last = thread.lastMessage {
                     Text(last.sentAt, format: .dateTime.hour().minute())
-                        .font(.caption2)
-                        .foregroundStyle(MeshingTheme.muted)
+                        .font(.caption2.weight(thread.unread > 0 ? .semibold : .regular))
+                        .foregroundStyle(thread.unread > 0 ? MeshingTheme.text : MeshingTheme.muted)
                 }
-                if thread.retentionRule != .keep {
-                    Image(systemName: "timer")
-                        .font(.caption2)
-                        .foregroundStyle(MeshingTheme.accent)
-                        .accessibilityLabel(thread.retentionRule.title)
+                if thread.retentionRule != .keep || thread.unread > 0 {
+                    HStack(spacing: 6) {
+                        if thread.retentionRule != .keep {
+                            Image(systemName: "timer")
+                                .font(.caption2)
+                                .foregroundStyle(MeshingTheme.accent)
+                                .accessibilityLabel(thread.retentionRule.title)
+                        }
+                        if thread.unread > 0 {
+                            UnreadBadge(count: thread.unread)
+                        }
+                    }
                 }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 11)
         .contentShape(Rectangle())
-    }
-
-    private func preview(_ message: StoredMessage?) -> String {
-        guard let message else { return "Say hello" }
-        if message.kind == "payment" { return "Payment on the way" }
-        return message.text
     }
 }
 
@@ -279,21 +301,10 @@ private struct ArchivedChatsView: View {
                     NavigationLink {
                         ConversationView(model: model, peerHex: thread.id)
                     } label: {
-                        HStack(spacing: 12) {
-                            Avatar(title: thread.title, size: 32)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(thread.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(MeshingTheme.text)
-                                Text(thread.lastMessage?.text ?? "Say hello")
-                                    .font(.caption)
-                                    .foregroundStyle(MeshingTheme.muted)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .padding(.vertical, 11)
+                        ThreadRow(thread: thread, preview: messagePreview(thread.lastMessage))
                     }
                     .listRowBackground(MeshingTheme.surface)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
                             pending = thread
