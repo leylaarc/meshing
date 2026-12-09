@@ -21,6 +21,40 @@ public enum CashuMintError: Error, Equatable {
     case invalidResponse
 }
 
+extension CashuMintError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .unreachable: "The mint did not answer."
+        case .rejected: "The mint refused."
+        case .invalidResponse: "The mint sent something this phone could not use."
+        }
+    }
+}
+
+public struct MintQuote: Codable, Equatable, Sendable {
+    public var mintURL: String
+    public var unit: String
+    public var amount: Int
+    public var quoteID: String
+    public var request: String
+    public var expiry: Int?
+
+    public init(mintURL: String, unit: String, amount: Int, quoteID: String, request: String, expiry: Int?) {
+        self.mintURL = mintURL
+        self.unit = unit
+        self.amount = amount
+        self.quoteID = quoteID
+        self.request = request
+        self.expiry = expiry
+    }
+}
+
+public enum MintQuoteState: Equatable {
+    case unpaid
+    case paid
+    case issued
+}
+
 enum CashuBlind {
     static func outputs(amount: Int, keyset: MintKeyset) -> [BlindedOutput]? {
         guard let parts = split(amount, denominations: Array(keyset.amounts.keys)) else { return nil }
@@ -128,6 +162,93 @@ public enum CashuMint {
         return proofs
     }
 
+    /// Asks the mint for a Lightning invoice. The notes are created later, after it is paid.
+    public static func requestQuote(mintURL: String, amount: Int, unit: String = "sat", session: URLSession = .shared) async throws -> MintQuote {
+        guard amount > 0 else { throw CashuMintError.invalidResponse }
+        let mint = CashuCodec.canonicalMint(mintURL)
+        let keyset = try await activeKeyset(mintURL: mint, unit: unit, session: session)
+        guard CashuBlind.split(amount, denominations: Array(keyset.amounts.keys)) != nil else {
+            throw CashuMintError.invalidResponse
+        }
+        let response = try await post(mint: mint, path: "v1/mint/quote/bolt11", body: ["amount": amount, "unit": unit], session: session)
+        guard let quote = parseQuote(mintURL: mint, amount: amount, unit: unit, json: response) else {
+            throw CashuMintError.invalidResponse
+        }
+        return quote
+    }
+
+    public static func quoteState(mintURL: String, quoteID: String, session: URLSession = .shared) async throws -> MintQuoteState {
+        let mint = CashuCodec.canonicalMint(mintURL)
+        guard let escaped = quoteID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: mint + "/v1/mint/quote/bolt11/" + escaped) else {
+            throw CashuMintError.invalidResponse
+        }
+        let (data, http) = try await data(from: url, session: session)
+        guard http.statusCode == 200 else { throw CashuMintError.rejected }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let state = parseState(json) else {
+            throw CashuMintError.invalidResponse
+        }
+        return state
+    }
+
+    /// Blinds new outputs and keeps the mint's signatures. Call this only after the quote is paid.
+    public static func redeem(_ quote: MintQuote, session: URLSession = .shared) async throws -> [CashuProof] {
+        try await Task.detached {
+            let keyset = try await activeKeyset(mintURL: quote.mintURL, unit: quote.unit, session: session)
+            guard let outputs = CashuBlind.outputs(amount: quote.amount, keyset: keyset) else {
+                throw CashuMintError.invalidResponse
+            }
+            let body: [String: Any] = [
+                "quote": quote.quoteID,
+                "outputs": outputs.map { output -> [String: Any] in
+                    ["amount": output.amount, "id": output.keysetID, "B_": output.blinded]
+                }
+            ]
+            let response = try await post(
+                mint: CashuCodec.canonicalMint(quote.mintURL),
+                path: "v1/mint/bolt11",
+                body: body,
+                session: session
+            )
+            guard let signatures = response["signatures"] as? [[String: Any]],
+                  let proofs = CashuBlind.unblind(outputs, signatures: signatures, keyset: keyset),
+                  proofs.reduce(0, { $0 + $1.amount }) == quote.amount else {
+                throw CashuMintError.invalidResponse
+            }
+            return proofs
+        }.value
+    }
+
+    static func parseQuote(mintURL: String, amount: Int, unit: String, json: [String: Any]) -> MintQuote? {
+        guard amount > 0,
+              let quoteID = (json["quote"] as? String)?.nonEmpty,
+              let request = (json["request"] as? String)?.nonEmpty else { return nil }
+        return MintQuote(
+            mintURL: CashuCodec.canonicalMint(mintURL),
+            unit: unit,
+            amount: amount,
+            quoteID: quoteID,
+            request: request,
+            expiry: jsonUnix(json["expiry"])
+        )
+    }
+
+    static func parseState(_ json: [String: Any]) -> MintQuoteState? {
+        if let state = (json["state"] as? String)?.uppercased() {
+            switch state {
+            case "UNPAID": return .unpaid
+            case "PAID": return .paid
+            case "ISSUED": return .issued
+            default: break
+            }
+        }
+        if let paid = json["paid"] as? Bool {
+            return paid ? .paid : .unpaid
+        }
+        return nil
+    }
+
     static func activeKeyset(mintURL: String, unit: String, session: URLSession = .shared) async throws -> MintKeyset {
         let mint = CashuCodec.canonicalMint(mintURL)
         guard let url = URL(string: mint + "/v1/keys") else { throw CashuMintError.invalidResponse }
@@ -201,6 +322,20 @@ public enum CashuMint {
             throw CashuMintError.unreachable
         }
     }
+}
+
+private func jsonUnix(_ value: Any?) -> Int? {
+    let raw: Int?
+    if let number = value as? Int {
+        raw = number
+    } else if let number = value as? NSNumber {
+        raw = number.intValue
+    } else {
+        raw = nil
+    }
+    guard let raw, raw > 0 else { return nil }
+    if raw > 1_000_000_000_000 { return raw / 1000 }
+    return raw
 }
 
 private func jsonAmount(_ value: Any?) -> Int? {

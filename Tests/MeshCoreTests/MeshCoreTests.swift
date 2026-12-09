@@ -288,6 +288,97 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertEqual(proof.c, Hex.encode(point.compressed))
     }
 
+    func testMintQuoteParsesTheInvoice() {
+        let json: [String: Any] = [
+            "quote": "q-1",
+            "request": "lnbc10n",
+            "state": "UNPAID",
+            "expiry": 1_700_000_000_000
+        ]
+        let quote = CashuMint.parseQuote(mintURL: "https://mint.example.com/", amount: 1, unit: "sat", json: json)
+        XCTAssertEqual(quote?.mintURL, "https://mint.example.com")
+        XCTAssertEqual(quote?.quoteID, "q-1")
+        XCTAssertEqual(quote?.request, "lnbc10n")
+        XCTAssertEqual(quote?.expiry, 1_700_000_000)
+        XCTAssertEqual(CashuMint.parseState(json), .unpaid)
+        XCTAssertEqual(CashuMint.parseState(["paid": true]), .paid)
+        XCTAssertEqual(CashuMint.parseState(["state": "ISSUED"]), .issued)
+    }
+
+    func testMintedNotesAreSpendableImmediately() throws {
+        var wallet = PocketWallet()
+        let proof = CashuProof(id: "00", amount: 8, secret: "fresh", c: "02" + String(repeating: "ab", count: 32))
+        try wallet.keepMinted(mintURL: "https://mint.example.com/", unit: "sat", proofs: [proof])
+        XCTAssertEqual(wallet.spendable(), 8)
+        XCTAssertEqual(wallet.pendingBatches().count, 0)
+        try wallet.keepMinted(mintURL: "https://mint.example.com", unit: "sat", proofs: [proof])
+        XCTAssertEqual(wallet.spendable(), 8)
+    }
+
+    func testCashuMintRedeemsAPaidInvoice() async throws {
+        final class MintStub: URLProtocol {
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                let path = request.url?.path ?? ""
+                let data: Data
+                if path.contains("quote/bolt11/") {
+                    data = Data(#"{"quote":"q-1","request":"lnbc1","state":"PAID","expiry":2000000000}"#.utf8)
+                } else if path.hasSuffix("quote/bolt11") {
+                    data = Data(#"{"quote":"q-1","request":"lnbc1","state":"UNPAID","expiry":2000000000}"#.utf8)
+                } else if path.hasSuffix("mint/bolt11") {
+                    let posted = Self.payload(request)
+                    let object = (try? JSONSerialization.jsonObject(with: posted)) as? [String: Any]
+                    let outputs = object?["outputs"] as? [[String: Any]] ?? []
+                    let signatures: [[String: Any]] = outputs.map { output in
+                        ["amount": output["amount"] as Any, "id": output["id"] as Any, "C_": output["B_"] as Any]
+                    }
+                    data = (try? JSONSerialization.data(withJSONObject: ["signatures": signatures])) ?? Data()
+                } else {
+                    let key = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+                    data = Data(#"{"keysets":[{"id":"00","unit":"sat","keys":{"1":"\#(key)"}}]}"#.utf8)
+                }
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+
+            override func stopLoading() {}
+
+            private static func payload(_ request: URLRequest) -> Data {
+                if let body = request.httpBody { return body }
+                guard let stream = request.httpBodyStream else { return Data() }
+                stream.open()
+                defer { stream.close() }
+                var data = Data()
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable {
+                    let count = stream.read(&buffer, maxLength: buffer.count)
+                    if count <= 0 { break }
+                    data.append(buffer, count: count)
+                }
+                return data
+            }
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MintStub.self]
+        let session = URLSession(configuration: config)
+        let quote = try await CashuMint.requestQuote(mintURL: "https://mint.example.com", amount: 1, unit: "sat", session: session)
+        XCTAssertEqual(quote.request, "lnbc1")
+        let state = try await CashuMint.quoteState(mintURL: quote.mintURL, quoteID: quote.quoteID, session: session)
+        XCTAssertEqual(state, .paid)
+        let proofs = try await CashuMint.redeem(quote, session: session)
+        let proof = try XCTUnwrap(proofs.first)
+        let point = try XCTUnwrap(Secp256k1.hashToCurve(proof.secret))
+        XCTAssertEqual(proof.amount, 1)
+        XCTAssertEqual(proof.c, Hex.encode(point.compressed))
+        var wallet = PocketWallet()
+        try wallet.keepMinted(mintURL: quote.mintURL, unit: quote.unit, proofs: proofs)
+        XCTAssertEqual(wallet.spendable(), 1)
+    }
+
     func testPocketWalletSendsExactNotes() throws {
         let c = "02" + String(repeating: "ab", count: 32)
         let one = CashuProof(id: "00ad268c4d1f5826", amount: 1, secret: "one", c: c)

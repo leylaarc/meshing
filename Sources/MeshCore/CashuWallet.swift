@@ -365,6 +365,19 @@ public struct PocketWallet: Codable, Equatable {
         return .saved(amount: added, unit: unit)
     }
 
+    /// Stores notes the mint just created for this phone. They can be spent immediately.
+    public mutating func keepMinted(mintURL: String, unit: String, proofs received: [CashuProof]) throws {
+        let mint = CashuCodec.canonicalMint(mintURL)
+        guard !mint.isEmpty, !received.isEmpty, received.allSatisfy({ $0.amount > 0 && !$0.secret.isEmpty }) else {
+            throw PocketWalletError.invalidToken
+        }
+        for proof in received {
+            let id = Self.key(mint: mint, proof: proof)
+            guard !proofs.contains(where: { $0.id == id }), !settled.contains(id) else { continue }
+            proofs.append(Held(id: id, mintURL: mint, unit: unit, proof: proof, state: .unspent))
+        }
+    }
+
     /// Drops the pending proofs the mint accepted and stores the fresh ones.
     public mutating func finishSwap(mintURL: String, unit: String, spent: [CashuProof], received: [CashuProof]) throws {
         let mint = CashuCodec.canonicalMint(mintURL)

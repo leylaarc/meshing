@@ -12,6 +12,8 @@ final class AppModel: ObservableObject {
     @Published var nearby: [NearbyPeer] = []
     @Published var radioOn = false
     @Published private(set) var wallet: PocketWallet
+    @Published private(set) var mintQuote: MintQuote?
+    @Published var mintStatus: String?
     let store: ChatStore
 
     /// A wallet sets this to take signed payloads once this phone has internet.
@@ -26,6 +28,8 @@ final class AppModel: ObservableObject {
     private var online = false
     private var submitting = Set<String>()
     private var swappingMints = Set<String>()
+    private var mintPoll: Task<Void, Never>?
+    private var mintInFlight = false
     private let pathMonitor = NWPathMonitor()
     /// Each encrypted copy of a group note, and which chat message it belongs to.
     private var copyOwner: [String: String] = [:]
@@ -34,6 +38,8 @@ final class AppModel: ObservableObject {
     init(store: ChatStore) {
         self.store = store
         self.wallet = WalletSeal.load()
+        self.mintQuote = MintQuoteStore.load()
+        startMintPoll()
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
             Task { @MainActor in
@@ -138,6 +144,26 @@ final class AppModel: ObservableObject {
         } catch {
             return error.localizedDescription
         }
+    }
+
+    /// Asks a mint for a Lightning invoice. The notes arrive after that invoice is paid.
+    func requestMint(amount: Int, mintURL: String) async -> String? {
+        let mint = mintURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard amount > 0 else { return "Enter an amount in sats." }
+        guard !mint.isEmpty else { return "Enter the mint address." }
+        mintStatus = nil
+        do {
+            let quote = try await CashuMint.requestQuote(mintURL: mint, amount: amount)
+            rememberMint(quote)
+            return nil
+        } catch {
+            return (error as? LocalizedError)?.errorDescription ?? "The mint did not answer."
+        }
+    }
+
+    func cancelMint() {
+        rememberMint(nil)
+        mintStatus = nil
     }
 
     /// Sends an exact unspent note as one chat message.
@@ -352,6 +378,57 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func rememberMint(_ quote: MintQuote?) {
+        mintQuote = quote
+        if let quote {
+            MintQuoteStore.save(quote)
+        } else {
+            MintQuoteStore.clear()
+        }
+        startMintPoll()
+    }
+
+    private func startMintPoll() {
+        mintPoll?.cancel()
+        guard mintQuote != nil else { return }
+        mintPoll = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.collectMintOnce()
+                if self?.mintQuote == nil || Task.isCancelled { return }
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            }
+        }
+    }
+
+    private func collectMintOnce() async {
+        guard online, let quote = mintQuote, !mintInFlight else { return }
+        mintInFlight = true
+        defer { mintInFlight = false }
+        do {
+            let state = try await CashuMint.quoteState(mintURL: quote.mintURL, quoteID: quote.quoteID)
+            guard mintQuote?.quoteID == quote.quoteID else { return }
+            switch state {
+            case .unpaid:
+                if let expiry = quote.expiry, expiry < Int(Date().timeIntervalSince1970) {
+                    rememberMint(nil)
+                    mintStatus = "That invoice expired."
+                }
+            case .issued:
+                rememberMint(nil)
+                mintStatus = "The mint already issued this invoice."
+            case .paid:
+                let proofs = try await CashuMint.redeem(quote)
+                guard mintQuote?.quoteID == quote.quoteID else { return }
+                try wallet.keepMinted(mintURL: quote.mintURL, unit: quote.unit, proofs: proofs)
+                WalletSeal.save(wallet)
+                rememberMint(nil)
+                mintStatus = nil
+            }
+        } catch {
+            mintStatus = (error as? LocalizedError)?.errorDescription ?? "The mint did not answer."
+        }
+    }
+
     private func swapPendingCashu() {
         guard online else { return }
         for batch in wallet.pendingBatches() {
@@ -421,6 +498,24 @@ final class AppModel: ObservableObject {
 
 enum PrivateMessageLimit {
     static let bytes = 255
+}
+
+private enum MintQuoteStore {
+    private static let key = "meshing.mintQuote"
+
+    static func load() -> MintQuote? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(MintQuote.self, from: data)
+    }
+
+    static func save(_ quote: MintQuote) {
+        guard let data = try? JSONEncoder().encode(quote) else { return }
+        UserDefaults.standard.set(data, forKey: key)
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
 }
 
 /// The pocket wallet is bearer secrets, so the file is sealed with a key that stays in the Keychain.

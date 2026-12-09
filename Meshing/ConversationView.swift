@@ -1,5 +1,6 @@
 import MeshCore
 import SwiftUI
+import UIKit
 
 struct ConversationView: View {
     @ObservedObject var model: AppModel
@@ -123,7 +124,7 @@ struct ConversationView: View {
             .presentationBackground(MeshingTheme.background)
         }
         .sheet(isPresented: $showingPay) {
-            PaySheet(balance: model.wallet.spendable()) { amount, memo in
+            PaySheet(model: model) { amount, memo in
                 do {
                     try model.sendCashu(amount: amount, memo: memo, to: peerHex)
                     showingPay = false
@@ -132,7 +133,7 @@ struct ConversationView: View {
                 }
                 return nil
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
             .presentationBackground(MeshingTheme.background)
         }
     }
@@ -482,56 +483,157 @@ private struct SignedPaymentSheet: View {
 }
 
 private struct PaySheet: View {
-    let balance: Int
+    @ObservedObject var model: AppModel
     var onSend: (Int, String) -> String?
+    @AppStorage("meshing.mintURL") private var mintURL = ""
     @State private var amount = ""
     @State private var memo = ""
+    @State private var addAmount = ""
     @State private var error: String?
+    @State private var addError: String?
+    @State private var adding = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Send Cashu")
-                    .font(.headline)
-                Text("This phone holds \(balance) sats the mint has swapped. A send uses notes that add up exactly.")
-                    .font(.subheadline)
-                    .foregroundStyle(MeshingTheme.muted)
-            }
-            TextField("Sats", text: $amount)
-                .keyboardType(.numberPad)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
-            TextField("Note", text: $memo)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
-            if let error {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(MeshingTheme.muted)
-            }
-            Button {
-                guard let value = Int(amount.trimmingCharacters(in: .whitespaces)), value > 0 else {
-                    error = "Enter an amount in sats."
-                    return
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Send Cashu")
+                        .font(.headline)
+                    Text("This phone holds \(model.wallet.spendable()) sats. A send uses notes that add up exactly.")
+                        .font(.subheadline)
+                        .foregroundStyle(MeshingTheme.muted)
                 }
-                error = onSend(value, memo)
-            } label: {
-                Text("Send")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(MeshingTheme.accent, in: RoundedRectangle(cornerRadius: 12))
-                    .foregroundStyle(MeshingTheme.outgoingText)
+                TextField("Sats", text: $amount)
+                    .keyboardType(.numberPad)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+                TextField("Note", text: $memo)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+                if let error {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(MeshingTheme.muted)
+                }
+                Button {
+                    guard let value = Int(amount.trimmingCharacters(in: .whitespaces)), value > 0 else {
+                        error = "Enter an amount in sats."
+                        return
+                    }
+                    error = onSend(value, memo)
+                } label: {
+                    Text("Send")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(MeshingTheme.accent, in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(MeshingTheme.outgoingText)
+                }
+                .buttonStyle(.plain)
+
+                Divider().overlay(MeshingTheme.line)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Add sats")
+                        .font(.headline)
+                    Text("Ask a mint for a Lightning invoice. When it is paid, the notes land on this phone.")
+                        .font(.subheadline)
+                        .foregroundStyle(MeshingTheme.muted)
+                }
+                TextField("Mint address", text: $mintURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+                TextField("Sats to add", text: $addAmount)
+                    .keyboardType(.numberPad)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+                if let quote = model.mintQuote {
+                    Text(quote.request)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+                    Text("Waiting for the Lightning payment. \(quote.amount) sats.")
+                        .font(.caption)
+                        .foregroundStyle(MeshingTheme.muted)
+                    HStack(spacing: 8) {
+                        Button {
+                            let invoice = quote.request.lowercased().hasPrefix("lightning:") ? quote.request : "lightning:\(quote.request)"
+                            if let url = URL(string: invoice) {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            sheetButton("Open")
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            UIPasteboard.general.string = quote.request
+                        } label: {
+                            sheetButton("Copy")
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            model.cancelMint()
+                        } label: {
+                            sheetButton("Discard")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                if let addError {
+                    Text(addError)
+                        .font(.caption)
+                        .foregroundStyle(MeshingTheme.muted)
+                } else if let mintStatus = model.mintStatus {
+                    Text(mintStatus)
+                        .font(.caption)
+                        .foregroundStyle(MeshingTheme.muted)
+                }
+                Button {
+                    guard let value = Int(addAmount.trimmingCharacters(in: .whitespaces)), value > 0 else {
+                        addError = "Enter an amount in sats."
+                        return
+                    }
+                    adding = true
+                    addError = nil
+                    let mint = mintURL
+                    Task {
+                        addError = await model.requestMint(amount: value, mintURL: mint)
+                        adding = false
+                    }
+                } label: {
+                    Text(adding ? "Asking the mint" : "Invoice")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(MeshingTheme.accent)
+                }
+                .buttonStyle(.plain)
+                .disabled(adding)
             }
-            .buttonStyle(.plain)
-            Spacer(minLength: 0)
+            .padding(MeshingTheme.screenInset)
         }
-        .padding(MeshingTheme.screenInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(MeshingTheme.background)
         .foregroundStyle(MeshingTheme.text)
+    }
+
+    private func sheetButton(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(MeshingTheme.surfaceRaised, in: Capsule())
+            .foregroundStyle(MeshingTheme.accent)
     }
 }
 

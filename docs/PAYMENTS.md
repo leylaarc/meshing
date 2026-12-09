@@ -9,6 +9,8 @@ The chat scans each message for:
 
 A match shows a chip under the bubble. Lightning opens in a wallet app. An incoming Cashu chip saves the proofs into the pocket wallet on this phone. The sender's own Cashu chip does not, because redeeming it would take the payment back.
 
+To put sats on this phone, enter a mint address and an amount. The mint returns a Lightning invoice. After that invoice is paid, this phone blinds new notes, the mint signs them, and they become the balance. The mint sees the amount and that this phone asked.
+
 The pocket wallet sends notes that add up to the exact amount. A received token is saved as pending. When this phone has internet, it asks that token's mint to swap the notes for fresh ones in the mint's denominations, then deletes the originals. Until the mint accepts, the chip says the payment is on the way and the notes cannot be sent. The token is a compact `cashuB` string with the optional DLEQ data left out, and it still has to fit in one 255-byte message.
 
 A chat can also carry a signed payload the sender's wallet already produced. That rides inside the encrypted packet as content type `0x30`. The receiving phone keeps the bytes. When this phone has internet and a wallet has set `AppModel.paymentSubmitter`, Meshing hands the bytes over, deletes its copy, and sends a receipt (`0x32`) that contains only the message id. Until then the chat shows the payment as on the way. BitChat drops `0x30` after decrypt, so that phone never shows a chip for it. Cashu and Lightning in ordinary chat text still do.
