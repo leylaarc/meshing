@@ -237,7 +237,7 @@ public enum PocketWalletError: Error, Equatable, LocalizedError {
         case .insufficient(let available, let requested):
             "This phone holds \(available) sats. \(requested) is more than that."
         case .noExactProofs(let available, let requested):
-            "No exact notes for \(requested) sats. This phone holds \(available) sats, and a send cannot make change without the mint."
+            "No notes add up to \(requested) sats. This phone holds \(available) sats."
         case .tokenTooLong(let bytes, let limit):
             "That note is \(bytes) bytes. One message holds \(limit)."
         }
@@ -249,9 +249,16 @@ public enum CashuClaim: Equatable {
     case alreadySaved
 }
 
-/// Proofs this phone holds. Sending spends an exact subset and does not ask a mint for change.
+public enum CashuHold: Equatable {
+    case absent
+    case pending
+    case saved
+}
+
+/// Proofs this phone holds. A received note stays pending until the mint swaps it.
 public struct PocketWallet: Codable, Equatable {
     public enum State: String, Codable, Equatable {
+        case pending
         case unspent
         case sent
     }
@@ -265,9 +272,34 @@ public struct PocketWallet: Codable, Equatable {
     }
 
     public private(set) var proofs: [Held]
+    /// Proof ids the mint has already swapped. The original token stays marked saved.
+    public private(set) var settled: [String]
 
-    public init(proofs: [Held] = []) {
+    public init(proofs: [Held] = [], settled: [String] = []) {
         self.proofs = proofs
+        self.settled = settled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        proofs = try container.decodeIfPresent([Held].self, forKey: .proofs) ?? []
+        settled = try container.decodeIfPresent([String].self, forKey: .settled) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(proofs, forKey: .proofs)
+        try container.encode(settled, forKey: .settled)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case proofs, settled
+    }
+
+    public struct PendingBatch: Equatable {
+        public var mintURL: String
+        public var unit: String
+        public var proofs: [CashuProof]
     }
 
     public func spendable(unit: String = "sat") -> Int {
@@ -278,10 +310,34 @@ public struct PocketWallet: Codable, Equatable {
     }
 
     public func contains(_ raw: String) -> Bool {
-        guard let tokens = try? CashuCodec.decode(raw) else { return false }
-        let keys = Set(proofs.map(\.id))
+        hold(raw) != .absent
+    }
+
+    public func hold(_ raw: String) -> CashuHold {
+        guard let tokens = try? CashuCodec.decode(raw) else { return .absent }
         let incoming = tokens.flatMap { token in token.proofs.map { Self.key(mint: token.mintURL, proof: $0) } }
-        return !incoming.isEmpty && incoming.allSatisfy { keys.contains($0) }
+        guard !incoming.isEmpty else { return .absent }
+        let settledIDs = Set(settled)
+        if incoming.allSatisfy({ settledIDs.contains($0) }) { return .saved }
+        let byID = Dictionary(uniqueKeysWithValues: proofs.map { ($0.id, $0.state) })
+        guard incoming.allSatisfy({ byID[$0] != nil }) else { return .absent }
+        if incoming.contains(where: { byID[$0] == .pending }) { return .pending }
+        return .saved
+    }
+
+    public func pendingBatches() -> [PendingBatch] {
+        var order: [String] = []
+        var grouped: [String: [CashuProof]] = [:]
+        for held in proofs where held.state == .pending {
+            let key = held.mintURL + "\n" + held.unit
+            if grouped[key] == nil { order.append(key) }
+            grouped[key, default: []].append(held.proof)
+        }
+        return order.compactMap { key in
+            let parts = key.split(separator: "\n", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let proofs = grouped[key], !proofs.isEmpty else { return nil }
+            return PendingBatch(mintURL: parts[0], unit: parts[1], proofs: proofs)
+        }
     }
 
     @discardableResult
@@ -293,6 +349,7 @@ public struct PocketWallet: Codable, Equatable {
             throw PocketWalletError.invalidToken
         }
         var known = Set(proofs.map(\.id))
+        known.formUnion(settled)
         var added = 0
         var unit = "sat"
         for token in tokens {
@@ -300,12 +357,32 @@ public struct PocketWallet: Codable, Equatable {
             for proof in token.proofs {
                 let id = Self.key(mint: token.mintURL, proof: proof)
                 guard known.insert(id).inserted else { continue }
-                proofs.append(Held(id: id, mintURL: token.mintURL, unit: token.unit, proof: proof, state: .unspent))
+                proofs.append(Held(id: id, mintURL: token.mintURL, unit: token.unit, proof: proof, state: .pending))
                 added += proof.amount
             }
         }
         if added == 0 { return .alreadySaved }
         return .saved(amount: added, unit: unit)
+    }
+
+    /// Drops the pending proofs the mint accepted and stores the fresh ones.
+    public mutating func finishSwap(mintURL: String, unit: String, spent: [CashuProof], received: [CashuProof]) throws {
+        let mint = CashuCodec.canonicalMint(mintURL)
+        let spentAmount = spent.reduce(0) { $0 + $1.amount }
+        let receivedAmount = received.reduce(0) { $0 + $1.amount }
+        guard spentAmount > 0, spentAmount == receivedAmount else { throw PocketWalletError.invalidToken }
+        let spentIDs = Set(spent.map { Self.key(mint: mint, proof: $0) })
+        let pending = proofs.filter { spentIDs.contains($0.id) && $0.state == .pending && $0.mintURL == mint && $0.unit == unit }
+        guard pending.count == spentIDs.count else { throw PocketWalletError.invalidToken }
+        proofs.removeAll { spentIDs.contains($0.id) }
+        for id in spentIDs where !settled.contains(id) {
+            settled.append(id)
+        }
+        for proof in received {
+            let id = Self.key(mint: mint, proof: proof)
+            guard !proofs.contains(where: { $0.id == id }) else { continue }
+            proofs.append(Held(id: id, mintURL: mint, unit: unit, proof: proof, state: .unspent))
+        }
     }
 
     /// Builds a compact token for an exact subset of unspent proofs and marks those proofs sent.
@@ -389,7 +466,7 @@ public struct PocketWallet: Codable, Equatable {
     }
 }
 
-private extension String {
+extension String {
     var nonEmpty: String? {
         let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed

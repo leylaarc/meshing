@@ -2,16 +2,18 @@ import SwiftUI
 
 enum MeshingTheme {
     static let background = Color.black
-    static let surface = Color(white: 0.08)
-    static let surfaceRaised = Color(white: 0.13)
+    static let surface = Color(red: 0.11, green: 0.15, blue: 0.20)
+    static let surfaceRaised = Color(red: 0.15, green: 0.20, blue: 0.27)
     static let accent = Color(red: 0.62, green: 0.82, blue: 1.0)
-    static let outgoing = Color(red: 0.55, green: 0.76, blue: 0.98)
-    static let outgoingText = Color(red: 0.06, green: 0.12, blue: 0.22)
-    static let incoming = Color(white: 0.14)
+    static let outgoing = Color(red: 0.62, green: 0.82, blue: 1.0)
+    static let outgoingText = Color(red: 0.07, green: 0.12, blue: 0.20)
+    static let incoming = Color(red: 0.16, green: 0.22, blue: 0.30)
     static let text = Color.white
-    static let muted = Color(white: 0.62)
-    static let line = Color.white.opacity(0.08)
+    static let muted = Color(red: 0.68, green: 0.76, blue: 0.84)
+    static let line = Color(red: 0.62, green: 0.82, blue: 1.0).opacity(0.18)
     static let screenInset: CGFloat = 20
+    static let avatar: CGFloat = 48
+    static let bubbleRadius: CGFloat = 18
 }
 
 struct Avatar: View {
@@ -26,20 +28,20 @@ struct Avatar: View {
             .overlay {
                 Text(letter)
                     .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MeshingTheme.outgoingText)
             }
             .overlay {
-                Circle().stroke(Color.white.opacity(0.12), lineWidth: 1)
+                Circle().stroke(MeshingTheme.accent.opacity(0.45), lineWidth: 1)
             }
     }
 
     private var color: Color {
         let palette: [Color] = [
-            Color(red: 0.25, green: 0.45, blue: 0.72),
-            Color(red: 0.20, green: 0.38, blue: 0.58),
-            Color(red: 0.32, green: 0.48, blue: 0.62),
-            Color(red: 0.28, green: 0.36, blue: 0.55),
-            Color(red: 0.22, green: 0.42, blue: 0.66)
+            Color(red: 0.62, green: 0.80, blue: 0.98),
+            Color(red: 0.74, green: 0.87, blue: 1.0),
+            Color(red: 0.55, green: 0.75, blue: 0.95),
+            Color(red: 0.80, green: 0.89, blue: 0.98),
+            Color(red: 0.66, green: 0.84, blue: 0.93)
         ]
         let index = abs(title.hashValue) % palette.count
         return palette[index]

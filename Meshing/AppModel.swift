@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import MeshCore
+import Network
 import Security
 import SwiftUI
 import UIKit
@@ -13,16 +14,42 @@ final class AppModel: ObservableObject {
     @Published private(set) var wallet: PocketWallet
     let store: ChatStore
 
+    /// A wallet sets this to take signed payloads once this phone has internet.
+    /// Return true only after the bytes are accepted. Return false to try again later.
+    var paymentSubmitter: ((HeldPayment) -> Bool)? {
+        didSet { flushPayments() }
+    }
+
     private var mesh: BluetoothMesh?
     private var activePeer: String?
     private var askedForNotifications = false
+    private var online = false
+    private var submitting = Set<String>()
+    private var swappingMints = Set<String>()
+    private let pathMonitor = NWPathMonitor()
+    /// Each encrypted copy of a group note, and which chat message it belongs to.
+    private var copyOwner: [String: String] = [:]
+    private var copyState: [String: DeliveryStatus] = [:]
 
     init(store: ChatStore) {
         self.store = store
         self.wallet = WalletSeal.load()
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let online = path.status == .satisfied
+            Task { @MainActor in
+                self?.online = online
+                self?.flushPayments()
+                self?.swapPendingCashu()
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "meshing.reachability"))
         if store.hasNickname {
             startIfNeeded()
         }
+    }
+
+    deinit {
+        pathMonitor.cancel()
     }
 
     convenience init() {
@@ -61,7 +88,24 @@ final class AppModel: ObservableObject {
         mesh.start()
         for pending in store.waitingOutgoing {
             guard let peerID = Hex.decode(pending.peerHex) else { continue }
-            mesh.sendText(pending.message.text, to: peerID, messageID: pending.message.id)
+            if pending.message.kind == "payment", let payload = pending.message.payload {
+                mesh.sendPayment(
+                    asset: pending.message.asset ?? "",
+                    note: pending.message.text,
+                    signedPayload: payload,
+                    to: peerID,
+                    messageID: pending.message.id
+                )
+            } else {
+                mesh.sendText(pending.message.text, to: peerID, messageID: pending.message.id)
+            }
+        }
+        for receipt in store.pendingReceipts {
+            guard let peerID = Hex.decode(receipt.peerHex) else { continue }
+            mesh.sendPaymentReceipt(for: receipt.messageID, to: peerID)
+        }
+        for pending in store.waitingGroups {
+            fanOut(pending.message.text, visibleID: pending.message.id, thread: pending.thread)
         }
     }
 
@@ -89,6 +133,7 @@ final class AppModel: ObservableObject {
         do {
             _ = try wallet.claim(raw)
             WalletSeal.save(wallet)
+            swapPendingCashu()
             return nil
         } catch {
             return error.localizedDescription
@@ -103,8 +148,63 @@ final class AppModel: ObservableObject {
         send(text: token, to: peerHex)
     }
 
+    func sendPayment(asset: String, note: String, signedPayload: Data, to peerHex: String) {
+        let asset = asset.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let peerID = Hex.decode(peerHex),
+              let assetData = asset.data(using: .utf8), !assetData.isEmpty, assetData.count <= 255,
+              let noteData = note.data(using: .utf8), noteData.count <= 255,
+              !signedPayload.isEmpty, signedPayload.count <= 255 else { return }
+        let id = UUID().uuidString
+        store.appendOutgoing(peerHex: peerHex, message: StoredMessage(
+            id: id,
+            text: note,
+            kind: "payment",
+            asset: asset,
+            outgoing: true,
+            status: DeliveryStatus.waiting.rawValue,
+            sentAt: Date(),
+            payload: signedPayload
+        ))
+        mesh?.sendPayment(asset: asset, note: note, signedPayload: signedPayload, to: peerID, messageID: id)
+    }
+
+    @discardableResult
+    func createGroup(title: String, people: [NearbyPeer]) -> String? {
+        let trimmed = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        let others = people.filter { !$0.id.isEmpty && !store.isBlocked($0.id) }.prefix(7)
+        guard !trimmed.isEmpty, !others.isEmpty else { return nil }
+        let id = UUID().uuidString
+        var members = [GroupMember(id: selfPeerHex, name: store.nickname)]
+        for person in others where person.id != selfPeerHex {
+            members.append(GroupMember(id: person.id, name: person.nickname))
+        }
+        guard members.count >= 2 else { return nil }
+        store.openGroup(id: id, title: trimmed, members: members)
+        activePeer = id
+        return id
+    }
+
     func send(text: String, to peerHex: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let thread = store.thread(for: peerHex), thread.isGroup {
+            guard !trimmed.isEmpty else { return }
+            guard let parts = Self.chunks(trimmed) else { return }
+            for part in parts {
+                let id = UUID().uuidString
+                store.appendOutgoing(peerHex: peerHex, message: StoredMessage(
+                    id: id,
+                    text: part,
+                    kind: "group",
+                    asset: nil,
+                    outgoing: true,
+                    status: DeliveryStatus.waiting.rawValue,
+                    sentAt: Date()
+                ))
+                fanOut(part, visibleID: id, thread: store.thread(for: peerHex) ?? thread)
+            }
+            return
+        }
         guard !trimmed.isEmpty, let peerID = Hex.decode(peerHex) else { return }
         guard let parts = Self.chunks(trimmed) else { return }
         for part in parts {
@@ -153,24 +253,147 @@ final class AppModel: ObservableObject {
                     status: DeliveryStatus.delivered.rawValue,
                     sentAt: chat.sentAt
                 )
-            case .payment(let asset, let note):
+            case .payment(let asset, let note, let signedPayload):
                 message = StoredMessage(
                     id: chat.messageID,
-                    text: note.isEmpty ? "Signed payment is on the way" : note,
+                    text: note,
                     kind: "payment",
                     asset: asset,
                     outgoing: false,
                     status: DeliveryStatus.delivered.rawValue,
-                    sentAt: chat.sentAt
+                    sentAt: chat.sentAt,
+                    payload: signedPayload
                 )
+            case .group(let id, let groupTitle, let sender, let text, let people):
+                guard !store.isBlocked(peerHex) else { return }
+                var members = people.map { person in
+                    GroupMember(id: person.id, name: person.name.isEmpty ? shortName(person.id) : person.name)
+                }
+                if !members.contains(where: { $0.id == peerHex }) {
+                    members.append(GroupMember(id: peerHex, name: sender.isEmpty ? title : sender))
+                }
+                if !members.contains(where: { $0.id == selfPeerHex }) {
+                    members.append(GroupMember(id: selfPeerHex, name: store.nickname))
+                }
+                store.openGroup(id: id, title: groupTitle, members: members)
+                let message = StoredMessage(
+                    id: chat.messageID,
+                    text: text,
+                    kind: "group",
+                    asset: nil,
+                    outgoing: false,
+                    status: DeliveryStatus.delivered.rawValue,
+                    sentAt: chat.sentAt,
+                    sender: sender.isEmpty ? shortName(peerHex) : sender
+                )
+                store.appendIncoming(peerHex: id, title: groupTitle, message: message)
+                notify(title: groupTitle, body: "\(message.sender ?? sender): \(text)", id: message.id, peerHex: id)
+                return
             }
             store.appendIncoming(peerHex: peerHex, title: title, message: message)
-            let preview = PaymentLinks.listTitle(for: message.text) ?? message.text
+            if message.kind == "payment" {
+                flushPayments()
+            }
+            let preview = message.kind == "payment"
+                ? (message.text.isEmpty ? "Payment on the way" : message.text)
+                : (PaymentLinks.listTitle(for: message.text) ?? message.text)
             notify(title: title, body: preview, id: message.id, peerHex: peerHex)
         case .delivery(let id, let status):
-            store.updateStatus(messageID: id, status: status)
+            if let paymentID = PaymentReceipt.messageID(fromOutboxID: id) {
+                if status == .delivered {
+                    store.finishReceipt(paymentID)
+                }
+                return
+            }
+            guard let visible = copyOwner[id] else {
+                store.updateStatus(messageID: id, status: status)
+                return
+            }
+            copyState[id] = status
+            let copies = copyOwner.filter { $0.value == visible }.map(\.key)
+            let states = copies.compactMap { copyState[$0] }
+            guard states.count == copies.count else { return }
+            if states.allSatisfy({ $0 == .delivered }) {
+                store.updateStatus(messageID: visible, status: .delivered)
+            } else if states.allSatisfy({ $0 == .sent || $0 == .delivered }) {
+                store.updateStatus(messageID: visible, status: .sent)
+            }
+        case .paymentAccepted(let id):
+            guard store.outgoingPayment(id) else { break }
+            store.markPaymentSubmitted(id, awaitReceipt: false)
         case .radio(let on):
             radioOn = on
+        }
+    }
+
+    private var selfPeerHex: String {
+        IdentityStore.loadOrCreate(nickname: store.nickname).peerID.peerHex
+    }
+
+    private func fanOut(_ text: String, visibleID: String, thread: StoredThread) {
+        let ids = thread.members.compactMap { Hex.decode($0.id) }
+        let names = thread.members.map(\.name)
+        guard ids.count == thread.members.count else { return }
+        for member in thread.members where member.id != selfPeerHex && !store.isBlocked(member.id) {
+            guard let peerID = Hex.decode(member.id) else { continue }
+            let copy = "\(visibleID)|\(member.id)"
+            copyOwner[copy] = visibleID
+            copyState[copy] = .waiting
+            mesh?.sendGroupNote(
+                messageID: copy,
+                groupID: thread.id,
+                title: thread.title,
+                senderName: store.nickname,
+                text: text,
+                memberIDs: ids,
+                memberNames: names,
+                to: peerID
+            )
+        }
+    }
+
+    private func swapPendingCashu() {
+        guard online else { return }
+        for batch in wallet.pendingBatches() {
+            let key = batch.mintURL + "\n" + batch.unit
+            guard swappingMints.insert(key).inserted else { continue }
+            let inputs = batch.proofs
+            let mint = batch.mintURL
+            let unit = batch.unit
+            Task.detached { [weak self] in
+                do {
+                    let fresh = try await CashuMint.swap(mintURL: mint, unit: unit, inputs: inputs)
+                    await self?.storeSwappedCashu(mint: mint, unit: unit, spent: inputs, received: fresh, key: key)
+                } catch {
+                    await self?.endCashuSwap(key)
+                }
+            }
+        }
+    }
+
+    private func storeSwappedCashu(mint: String, unit: String, spent: [CashuProof], received: [CashuProof], key: String) {
+        if (try? wallet.finishSwap(mintURL: mint, unit: unit, spent: spent, received: received)) != nil {
+            WalletSeal.save(wallet)
+        }
+        swappingMints.remove(key)
+    }
+
+    private func endCashuSwap(_ key: String) {
+        swappingMints.remove(key)
+    }
+
+    private func flushPayments() {
+        guard online, let paymentSubmitter else { return }
+        let accepted = PaymentHandoff.attempt(store.heldPayments(), online: true) { payment in
+            guard store.heldPayments().contains(where: { $0.messageID == payment.messageID }) else { return false }
+            guard submitting.insert(payment.messageID).inserted else { return false }
+            defer { submitting.remove(payment.messageID) }
+            return paymentSubmitter(payment)
+        }
+        for id in accepted {
+            store.markPaymentSubmitted(id, awaitReceipt: true)
+            guard let peerHex = store.peerHex(forMessage: id), let peerID = Hex.decode(peerHex) else { continue }
+            mesh?.sendPaymentReceipt(for: id, to: peerID)
         }
     }
 

@@ -72,6 +72,54 @@ public final class BluetoothMesh: NSObject {
         }
     }
 
+    public func sendPayment(
+        asset: String,
+        note: String,
+        signedPayload: Data,
+        to peerID: Data,
+        messageID: String
+    ) {
+        queue.async { [weak self] in
+            self?.engine.sendPayment(
+                asset: asset,
+                note: note,
+                signedPayload: signedPayload,
+                to: peerID,
+                messageID: messageID
+            )
+        }
+    }
+
+    public func sendPaymentReceipt(for messageID: String, to peerID: Data) {
+        queue.async { [weak self] in
+            self?.engine.sendPaymentReceipt(for: messageID, to: peerID)
+        }
+    }
+
+    public func sendGroupNote(
+        messageID: String,
+        groupID: String,
+        title: String,
+        senderName: String,
+        text: String,
+        memberIDs: [Data],
+        memberNames: [String],
+        to peerID: Data
+    ) {
+        queue.async { [weak self] in
+            self?.engine.sendGroupNote(
+                messageID: messageID,
+                groupID: groupID,
+                title: title,
+                senderName: senderName,
+                text: text,
+                memberIDs: memberIDs,
+                memberNames: memberNames,
+                to: peerID
+            )
+        }
+    }
+
     public func setNickname(_ nickname: String) {
         queue.async { [weak self] in
             self?.engine.rename(nickname)

@@ -4,6 +4,7 @@ import SwiftUI
 struct ChatListView: View {
     @ObservedObject var model: AppModel
     @State private var showingNearby = false
+    @State private var showingGroup = false
     @State private var showingGuide = false
     @State private var showingName = false
     @State private var pending: StoredThread?
@@ -38,6 +39,12 @@ struct ChatListView: View {
                             Button("Close") { showingNearby = false }
                         }
                     }
+                }
+                .presentationBackground(MeshingTheme.background)
+            }
+            .sheet(isPresented: $showingGroup) {
+                GroupStartView(model: model) {
+                    showingGroup = false
                 }
                 .presentationBackground(MeshingTheme.background)
             }
@@ -76,29 +83,38 @@ struct ChatListView: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Meshing")
-                    .font(.title3.weight(.semibold))
-                Text(model.radioOn ? "People you have already reached" : "Bluetooth is off")
-                    .font(.caption)
-                    .foregroundStyle(MeshingTheme.muted)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(MeshingTheme.accent)
+                Text("Chats")
+                    .font(.title2.weight(.semibold))
             }
-            Spacer(minLength: 12)
-            HStack(spacing: 8) {
+            .layoutPriority(0)
+            Spacer(minLength: 8)
+            HStack(spacing: 2) {
                 headerButton(symbol: "info.circle", label: "How it works") {
                     showingGuide = true
                 }
                 headerButton(symbol: "person.crop.circle", label: "Your name") {
                     showingName = true
                 }
+                headerButton(symbol: "person.3", label: "New group") {
+                    showingGroup = true
+                }
                 Button { showingNearby = true } label: {
                     Text("Find")
                         .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 12)
+                        .foregroundStyle(MeshingTheme.outgoingText)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 14)
                         .frame(height: 32)
-                        .background(MeshingTheme.accent.opacity(0.16), in: Capsule())
+                        .background(MeshingTheme.accent, in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(MeshingTheme.accent)
+                .padding(.leading, 8)
+                .layoutPriority(1)
             }
+            .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, MeshingTheme.screenInset)
         .padding(.top, 8)
@@ -109,11 +125,10 @@ struct ChatListView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.body.weight(.medium))
-                .frame(width: 32, height: 32)
-                .background(MeshingTheme.surfaceRaised, in: Circle())
+                .foregroundStyle(MeshingTheme.accent)
+                .frame(width: 36, height: 36)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(MeshingTheme.text)
         .accessibilityLabel(label)
     }
 
@@ -129,12 +144,12 @@ struct ChatListView: View {
             Button { showingNearby = true } label: {
                 Text("Find someone")
                     .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16)
+                    .foregroundStyle(MeshingTheme.outgoingText)
+                    .padding(.horizontal, 18)
                     .padding(.vertical, 10)
-                    .background(MeshingTheme.accent.opacity(0.16), in: Capsule())
+                    .background(MeshingTheme.accent, in: Capsule())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(MeshingTheme.accent)
             Spacer()
         }
         .padding(.horizontal, 36)
@@ -143,6 +158,31 @@ struct ChatListView: View {
 
     private var threadList: some View {
         List {
+            if !model.store.archivedThreads.isEmpty {
+                Section {
+                    NavigationLink {
+                        ArchivedChatsView(model: model)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "archivebox.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(MeshingTheme.outgoingText)
+                                .frame(width: MeshingTheme.avatar, height: MeshingTheme.avatar)
+                                .background(MeshingTheme.accent, in: Circle())
+                            Text("Archived")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(MeshingTheme.text)
+                            Spacer(minLength: 8)
+                            Text("\(model.store.archivedThreads.count)")
+                                .font(.body)
+                                .foregroundStyle(MeshingTheme.muted)
+                        }
+                        .padding(.vertical, 12)
+                    }
+                    .listRowBackground(MeshingTheme.background)
+                    .listRowSeparatorTint(MeshingTheme.line)
+                }
+            }
             if model.store.visibleThreads.isEmpty {
                 Section {
                     Text("No one yet")
@@ -150,7 +190,7 @@ struct ChatListView: View {
                         .foregroundStyle(MeshingTheme.text)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .listRowBackground(Color.clear)
-                    Text("People you message show up here. Archived chats stay in the list below.")
+                    Text("People you message show up here. Archived chats stay at the top.")
                         .font(.subheadline)
                         .foregroundStyle(MeshingTheme.muted)
                         .listRowBackground(Color.clear)
@@ -162,22 +202,10 @@ struct ChatListView: View {
                     }
                 }
             }
-            if !model.store.archivedThreads.isEmpty {
-                Section {
-                    NavigationLink {
-                        ArchivedChatsView(model: model)
-                    } label: {
-                        Label("Archived", systemImage: "archivebox")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(MeshingTheme.text)
-                    }
-                    .listRowBackground(MeshingTheme.surface)
-                }
-            }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .listSectionSpacing(16)
+        .listRowSeparatorTint(MeshingTheme.line)
     }
 
     private func threadLink(_ thread: StoredThread, archived: Bool = false) -> some View {
@@ -186,8 +214,12 @@ struct ChatListView: View {
         } label: {
             row(thread)
         }
-        .listRowBackground(MeshingTheme.surface)
-        .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
+        .listRowBackground(MeshingTheme.background)
+        .listRowSeparatorTint(MeshingTheme.line)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .alignmentGuide(.listRowSeparatorLeading) { dimensions in
+            dimensions[.leading] + MeshingTheme.avatar + 14
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
                 pending = thread
@@ -201,14 +233,14 @@ struct ChatListView: View {
                 } label: {
                     Label("Unarchive", systemImage: "tray.and.arrow.up")
                 }
-                .tint(Color(red: 0.25, green: 0.45, blue: 0.72))
+                .tint(Color(red: 0.30, green: 0.50, blue: 0.78))
             } else {
                 Button {
                     model.store.archiveThread(thread.id)
                 } label: {
                     Label("Archive", systemImage: "archivebox")
                 }
-                .tint(Color(white: 0.28))
+                .tint(Color(red: 0.30, green: 0.50, blue: 0.78))
             }
         }
         .contextMenu {
@@ -229,14 +261,14 @@ struct ChatListView: View {
     }
 
     private func row(_ thread: StoredThread) -> some View {
-        HStack(spacing: 12) {
-            Avatar(title: thread.title, size: 32)
-            VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 14) {
+            Avatar(title: thread.title, size: MeshingTheme.avatar)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(thread.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(MeshingTheme.text)
                 Text(preview(thread.lastMessage))
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(MeshingTheme.muted)
                     .lineLimit(1)
             }
@@ -244,19 +276,18 @@ struct ChatListView: View {
             VStack(alignment: .trailing, spacing: 4) {
                 if let last = thread.lastMessage {
                     Text(last.sentAt, format: .dateTime.hour().minute())
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(MeshingTheme.muted)
                 }
                 if thread.retentionRule != .keep {
                     Image(systemName: "timer")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(MeshingTheme.accent)
                         .accessibilityLabel(thread.retentionRule.title)
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 11)
+                        .padding(.vertical, 14)
         .contentShape(Rectangle())
     }
 
@@ -267,8 +298,11 @@ struct ChatListView: View {
 
 private func messagePreview(_ message: StoredMessage?) -> String {
     guard let message else { return "Say hello" }
-    if message.kind == "payment" { return "Payment on the way" }
+    if message.kind == "payment" {
+        return message.submitted ? "Payment handed off" : "Payment on the way"
+    }
     if let title = PaymentLinks.listTitle(for: message.text) { return title }
+    if let sender = message.sender, !message.outgoing { return "\(sender): \(message.text)" }
     return message.text
 }
 
@@ -285,11 +319,11 @@ private struct ArchivedChatsView: View {
                     NavigationLink {
                         ConversationView(model: model, peerHex: thread.id)
                     } label: {
-                        HStack(spacing: 12) {
-                            Avatar(title: thread.title, size: 32)
-                            VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 14) {
+                            Avatar(title: thread.title, size: MeshingTheme.avatar)
+                            VStack(alignment: .leading, spacing: 3) {
                                 Text(thread.title)
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.body.weight(.semibold))
                                     .foregroundStyle(MeshingTheme.text)
                                 Text(messagePreview(thread.lastMessage))
                                     .font(.caption)
@@ -297,9 +331,13 @@ private struct ArchivedChatsView: View {
                                     .lineLimit(1)
                             }
                         }
-                        .padding(.vertical, 11)
+                        .padding(.vertical, 14)
                     }
-                    .listRowBackground(MeshingTheme.surface)
+                    .listRowBackground(MeshingTheme.background)
+                    .listRowSeparatorTint(MeshingTheme.line)
+                    .alignmentGuide(.listRowSeparatorLeading) { dimensions in
+                        dimensions[.leading] + MeshingTheme.avatar + 14
+                    }
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
                             pending = thread
@@ -312,7 +350,7 @@ private struct ArchivedChatsView: View {
                         } label: {
                             Label("Unarchive", systemImage: "tray.and.arrow.up")
                         }
-                        .tint(Color(red: 0.25, green: 0.45, blue: 0.72))
+                        .tint(Color(red: 0.30, green: 0.50, blue: 0.78))
                     }
                     .contextMenu {
                         Button("Unarchive") { model.store.unarchiveThread(thread.id) }
@@ -328,8 +366,9 @@ private struct ArchivedChatsView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .listRowSeparatorTint(MeshingTheme.line)
         .background(MeshingTheme.background)
         .navigationTitle("Archived")
         .navigationBarTitleDisplayMode(.inline)

@@ -18,8 +18,10 @@ struct NearbyPeopleView: View {
                 VStack(spacing: 12) {
                     Spacer()
                     Image(systemName: "antenna.radiowaves.left.and.right")
-                        .font(.title2)
-                        .foregroundStyle(MeshingTheme.accent)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(MeshingTheme.outgoingText)
+                        .frame(width: 56, height: 56)
+                        .background(MeshingTheme.accent, in: Circle())
                     Text(model.radioOn ? "Looking for phones nearby" : "Turn Bluetooth on")
                         .font(.headline)
                     Text("Someone has to be nearby. A locked phone can still reach people it already found. Finding someone new needs one of you to have Meshing open.")
@@ -65,29 +67,32 @@ struct NearbyPeopleView: View {
                 Button {
                     selected = peer
                 } label: {
-                    HStack(spacing: 12) {
-                        Avatar(title: peer.nickname, size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 14) {
+                        Avatar(title: peer.nickname, size: MeshingTheme.avatar)
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(peer.nickname)
-                                .font(.subheadline.weight(.semibold))
+                                .font(.body.weight(.semibold))
                                 .foregroundStyle(MeshingTheme.text)
                             Text("A few Bluetooth hops away")
-                                .font(.caption)
+                                .font(.subheadline)
                                 .foregroundStyle(MeshingTheme.muted)
                         }
                         Spacer(minLength: 8)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 11)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 14)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 if index < people.count - 1 {
-                    Divider().overlay(MeshingTheme.line).padding(.leading, 56)
+                    Divider().overlay(MeshingTheme.line).padding(.leading, 76)
                 }
             }
         }
         .background(MeshingTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16).stroke(MeshingTheme.line, lineWidth: 1)
+        }
         .padding(.horizontal, MeshingTheme.screenInset)
         .padding(.top, 12)
     }
@@ -100,23 +105,26 @@ struct NearbyPeopleView: View {
                 .padding(.horizontal, 4)
             VStack(spacing: 0) {
                 ForEach(Array(model.store.blocked.enumerated()), id: \.element.id) { index, person in
-                    HStack(spacing: 12) {
-                        Avatar(title: person.name, size: 32)
+                    HStack(spacing: 14) {
+                        Avatar(title: person.name, size: MeshingTheme.avatar)
                         Text(person.name)
-                            .font(.subheadline.weight(.semibold))
+                            .font(.body.weight(.semibold))
                         Spacer(minLength: 8)
                         Button("Unblock") { model.store.unblock(person.id) }
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(MeshingTheme.accent)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 11)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 14)
                     if index < model.store.blocked.count - 1 {
-                        Divider().overlay(MeshingTheme.line).padding(.leading, 56)
+                        Divider().overlay(MeshingTheme.line).padding(.leading, 76)
                     }
                 }
             }
             .background(MeshingTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16).stroke(MeshingTheme.line, lineWidth: 1)
+            }
         }
         .padding(.horizontal, MeshingTheme.screenInset)
         .padding(.top, 22)
@@ -167,6 +175,9 @@ struct PeerConfirmSheet: View {
             }
             .padding(14)
             .background(MeshingTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16).stroke(MeshingTheme.line, lineWidth: 1)
+            }
             Spacer(minLength: 0)
             Button("Message \(peer.nickname)", action: onMessage)
                 .buttonStyle(.borderedProminent)

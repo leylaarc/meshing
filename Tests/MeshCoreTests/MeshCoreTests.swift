@@ -71,6 +71,49 @@ final class MeshCoreTests: XCTestCase {
         _ = net
     }
 
+    func testGroupNoteReachesEachMemberAndStaysHiddenOnTheRelay() {
+        let alice = node("Ada")
+        let relay = node("Relay")
+        let bob = node("Bo")
+        let net = LineNetwork(nodes: [alice, relay, bob])
+        alice.engine.announce()
+        bob.engine.announce()
+
+        var received: [IncomingChat] = []
+        var relayOpened = false
+        bob.engine.onEvent = { event in
+            if case .incoming(let chat) = event { received.append(chat) }
+        }
+        relay.engine.onEvent = { event in
+            if case .incoming = event { relayOpened = true }
+        }
+
+        let members = [alice.engine.identity.peerID, bob.engine.identity.peerID]
+        let names = ["Ada", "Bo"]
+        let status = alice.engine.sendGroupNote(
+            messageID: "copy-bo",
+            groupID: "group-1",
+            title: "The hill",
+            senderName: "Ada",
+            text: "Meet at the base",
+            memberIDs: members,
+            memberNames: names,
+            to: bob.engine.identity.peerID
+        )
+        XCTAssertEqual(status, .sent)
+        XCTAssertEqual(received.count, 1)
+        guard case .group(let id, let title, let sender, let text, let people) = received[0].content else {
+            return XCTFail("expected a group note")
+        }
+        XCTAssertEqual(id, "group-1")
+        XCTAssertEqual(title, "The hill")
+        XCTAssertEqual(sender, "Ada")
+        XCTAssertEqual(text, "Meet at the base")
+        XCTAssertEqual(people.map(\.name), names)
+        XCTAssertFalse(relayOpened)
+        _ = net
+    }
+
     func testOutboxWaitsUntilANeighborExists() {
         let alice = node("Ada")
         let charlie = node("Chen")
@@ -138,6 +181,113 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertNil(PaymentLinks.chunks(tooLong, limit: 255))
     }
 
+    func testSecp256k1CashuBlindingRoundTrip() {
+        let two = Secp256k1.Field(n: Secp256k1.Scalar(limbs: (2, 0, 0, 0)))
+        XCTAssertEqual((two + two).n.limbs.0, 4)
+        XCTAssertEqual((two * two).n.limbs.0, 4)
+        let almost = Secp256k1.Field.prime - Secp256k1.Field.one
+        XCTAssertTrue((almost + Secp256k1.Field.one).n.isZero)
+        XCTAssertEqual(Hex.encode((almost * two).n.data), "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2d")
+        XCTAssertEqual(Hex.encode((almost * almost).n.data), "0000000000000000000000000000000000000000000000000000000000000001")
+        var power = Secp256k1.Field.one
+        for _ in 0..<10 { power = power * two }
+        XCTAssertEqual(power.n.limbs.0, 1024)
+        XCTAssertEqual((two * two.inverse()).n.limbs.0, 1)
+        XCTAssertEqual(
+            Hex.encode(Secp256k1.Point.generator.compressed),
+            "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        )
+        let doubled = (Secp256k1.Point.generator * Secp256k1.Scalar(limbs: (2, 0, 0, 0))).compressed
+        XCTAssertEqual(Hex.encode(doubled), "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5")
+        let order = Secp256k1.Point.generator * Secp256k1.Scalar.order
+        XCTAssertTrue(order.infinity)
+        let secret = "407915bc212be61a77e3e6d2aeb4c727980bda51cd06a6afc29e2861768a7837"
+        guard let y = Secp256k1.hashToCurve(secret) else {
+            return XCTFail("hash to curve")
+        }
+        let r = Secp256k1.Scalar(limbs: (7, 0, 0, 0))
+        let blinded = y + (Secp256k1.Point.generator * r)
+        let key = Secp256k1.Point.generator
+        let signed = blinded
+        let unblinded = signed - (key * r)
+        XCTAssertEqual(unblinded.compressed, y.compressed)
+    }
+
+    func testCashuSwapSplitsAndParsesTheMintKeyset() throws {
+        XCTAssertEqual(CashuBlind.split(13, denominations: [1, 2, 4, 8]), [8, 4, 1])
+        let json: [String: Any] = [
+            "keysets": [[
+                "id": "00ad268c4d1f5826",
+                "unit": "sat",
+                "keys": ["1": "02" + String(repeating: "11", count: 32)]
+            ]]
+        ]
+        let keyset = try XCTUnwrap(CashuMint.parseKeysets(json, unit: "sat"))
+        XCTAssertEqual(keyset.id, "00ad268c4d1f5826")
+        XCTAssertEqual(keyset.amounts[1]?.count, 66)
+        var wallet = PocketWallet()
+        let proof = CashuProof(id: "00ad268c4d1f5826", amount: 1, secret: "one", c: "02" + String(repeating: "ab", count: 32))
+        let token = try CashuCodec.encodeV4(CashuToken(mintURL: "https://mint.example.com", unit: "sat", memo: nil, proofs: [proof]))
+        _ = try wallet.claim(token)
+        XCTAssertEqual(wallet.pendingBatches().count, 1)
+        XCTAssertEqual(wallet.hold(token), .pending)
+    }
+
+    func testCashuMintSwapUnblindsTheMintSignature() async throws {
+        final class MintStub: URLProtocol {
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                let path = request.url?.path ?? ""
+                let data: Data
+                if path.hasSuffix("v1/keys") {
+                    let key = "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+                    let json = #"{"keysets":[{"id":"00","unit":"sat","keys":{"1":"\#(key)"}}]}"#
+                    data = Data(json.utf8)
+                } else {
+                    let posted = Self.payload(request)
+                    let object = (try? JSONSerialization.jsonObject(with: posted)) as? [String: Any]
+                    let outputs = object?["outputs"] as? [[String: Any]] ?? []
+                    let signatures: [[String: Any]] = outputs.map { output in
+                        ["amount": output["amount"] as Any, "id": output["id"] as Any, "C_": output["B_"] as Any]
+                    }
+                    data = (try? JSONSerialization.data(withJSONObject: ["signatures": signatures])) ?? Data()
+                }
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+
+            override func stopLoading() {}
+
+            private static func payload(_ request: URLRequest) -> Data {
+                if let body = request.httpBody { return body }
+                guard let stream = request.httpBodyStream else { return Data() }
+                stream.open()
+                defer { stream.close() }
+                var data = Data()
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable {
+                    let count = stream.read(&buffer, maxLength: buffer.count)
+                    if count <= 0 { break }
+                    data.append(buffer, count: count)
+                }
+                return data
+            }
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MintStub.self]
+        let session = URLSession(configuration: config)
+        let input = CashuProof(id: "00", amount: 1, secret: "spent", c: "02" + String(repeating: "11", count: 32))
+        let fresh = try await CashuMint.swap(mintURL: "https://mint.example.com", unit: "sat", inputs: [input], session: session)
+        let proof = try XCTUnwrap(fresh.first)
+        let point = try XCTUnwrap(Secp256k1.hashToCurve(proof.secret))
+        XCTAssertEqual(proof.amount, 1)
+        XCTAssertEqual(proof.c, Hex.encode(point.compressed))
+    }
+
     func testPocketWalletSendsExactNotes() throws {
         let c = "02" + String(repeating: "ab", count: 32)
         let one = CashuProof(id: "00ad268c4d1f5826", amount: 1, secret: "one", c: c)
@@ -157,7 +307,10 @@ final class MeshCoreTests: XCTestCase {
         var wallet = PocketWallet()
         XCTAssertEqual(try wallet.claim(encoded), .saved(amount: 5, unit: "sat"))
         XCTAssertEqual(try wallet.claim("cashu:\(encoded)"), .alreadySaved)
-        XCTAssertTrue(wallet.contains(encoded))
+        XCTAssertEqual(wallet.hold(encoded), .pending)
+        XCTAssertEqual(wallet.spendable(), 0)
+        try wallet.finishSwap(mintURL: mint, unit: "sat", spent: [one, four], received: [one, four])
+        XCTAssertEqual(wallet.hold(encoded), .saved)
         XCTAssertEqual(wallet.spendable(), 5)
         XCTAssertThrowsError(try wallet.send(amount: 3, memo: nil, maxUTF8Bytes: 255)) { error in
             XCTAssertEqual(error as? PocketWalletError, .noExactProofs(available: 5, requested: 3))
@@ -176,14 +329,17 @@ final class MeshCoreTests: XCTestCase {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
         XCTAssertEqual(try wallet.claim(v3), .saved(amount: 2, unit: "sat"))
+        let two = CashuProof(id: "00ad268c4d1f5826", amount: 2, secret: "two", c: c)
+        try wallet.finishSwap(mintURL: mint, unit: "sat", spent: [two], received: [two])
         XCTAssertEqual(wallet.spendable(), 3)
 
         let longMint = "https://mint.example.com/" + String(repeating: "a", count: 240)
         let bulky = try CashuCodec.encodeV4(CashuToken(mintURL: longMint, unit: "sat", memo: nil, proofs: [one]))
         var bulkyWallet = PocketWallet()
         _ = try bulkyWallet.claim(bulky)
+        try bulkyWallet.finishSwap(mintURL: longMint, unit: "sat", spent: [one], received: [one])
         XCTAssertThrowsError(try bulkyWallet.send(amount: 1, memo: nil, maxUTF8Bytes: 255)) { error in
-            guard case PocketWalletError.tokenTooLong = error as? PocketWalletError else {
+            guard let walletError = error as? PocketWalletError, case .tokenTooLong = walletError else {
                 return XCTFail("expected a token that does not fit")
             }
         }
@@ -206,7 +362,105 @@ final class MeshCoreTests: XCTestCase {
             messageID: "pay-1"
         )
         XCTAssertEqual(status, .sent)
-        XCTAssertEqual(incoming?.content, .payment(asset: "lightning", note: "coffee"))
+        XCTAssertEqual(incoming?.content, .payment(asset: "lightning", note: "coffee", signedPayload: signed))
+        _ = network
+    }
+
+    func testPaymentPayloadIsNotVisibleToTheRelay() {
+        let secret = Data("lnbc-audit-payload-9f3c1a".utf8)
+        let alice = node("Ada")
+        let relay = node("Relay")
+        let charlie = node("Chen")
+        var carried: [Data] = []
+        let nodes = [alice, relay, charlie]
+        for (index, node) in nodes.enumerated() {
+            node.engine.neighborCount = index == 1 ? 2 : 1
+            node.engine.transmit = { frame, _ in
+                if index == 1 { carried.append(frame) }
+                for neighbor in [index - 1, index + 1] where neighbor >= 0 && neighbor < nodes.count {
+                    nodes[neighbor].engine.handleIncoming(frame, from: "\(index)")
+                }
+            }
+        }
+        alice.engine.announce()
+        charlie.engine.announce()
+
+        var delivered: Data?
+        var relayOpened = false
+        charlie.engine.onEvent = { event in
+            if case .incoming(let chat) = event, case .payment(_, _, let payload) = chat.content {
+                delivered = payload
+            }
+        }
+        relay.engine.onEvent = { event in
+            if case .incoming = event { relayOpened = true }
+        }
+
+        XCTAssertEqual(
+            alice.engine.sendPayment(
+                asset: "lightning",
+                note: "coffee",
+                signedPayload: secret,
+                to: charlie.engine.identity.peerID,
+                messageID: "pay-audit"
+            ),
+            .sent
+        )
+        XCTAssertEqual(delivered, secret)
+        XCTAssertFalse(relayOpened)
+        XCTAssertFalse(carried.contains { $0.range(of: secret) != nil })
+    }
+
+    func testPaymentHandoffWaitsForInternet() {
+        let payment = HeldPayment(
+            messageID: "pay-1",
+            asset: "lightning",
+            note: "coffee",
+            signedPayload: Data("lnbc-signed".utf8)
+        )
+        var calls = 0
+        let submit: (HeldPayment) -> Bool = { item in
+            calls += 1
+            return item.signedPayload == payment.signedPayload
+        }
+        XCTAssertEqual(PaymentHandoff.attempt([payment], online: false, submit: submit), [])
+        XCTAssertEqual(calls, 0)
+        XCTAssertEqual(PaymentHandoff.attempt([payment], online: true, submit: { _ in false }), [])
+        XCTAssertEqual(PaymentHandoff.attempt([payment], online: true, submit: submit), ["pay-1"])
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testPaymentReceiptReachesTheSenderWithoutThePayload() {
+        let secret = Data("lnbc-signed".utf8)
+        let alice = node("Ada")
+        let charlie = node("Chen")
+        let network = LineNetwork(nodes: [alice, charlie])
+        var accepted: String?
+        alice.engine.onEvent = { event in
+            if case .paymentAccepted(let id) = event { accepted = id }
+        }
+        XCTAssertEqual(
+            alice.engine.sendPayment(
+                asset: "lightning",
+                note: "coffee",
+                signedPayload: secret,
+                to: charlie.engine.identity.peerID,
+                messageID: "pay-1"
+            ),
+            .sent
+        )
+        var carried: [Data] = []
+        let forward = charlie.engine.transmit
+        charlie.engine.transmit = { frame, except in
+            carried.append(frame)
+            forward?(frame, except)
+        }
+        XCTAssertEqual(
+            charlie.engine.sendPaymentReceipt(for: "pay-1", to: alice.engine.identity.peerID),
+            .sent
+        )
+        XCTAssertEqual(accepted, "pay-1")
+        XCTAssertFalse(carried.contains { $0.range(of: secret) != nil })
         _ = network
     }
 

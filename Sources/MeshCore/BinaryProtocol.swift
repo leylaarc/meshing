@@ -29,6 +29,10 @@ enum NoiseContentType: UInt8 {
     /// BitChat has no case for this value, so a BitChat recipient drops it after decrypt.
     /// BitChat relays still forward the outer noiseEncrypted frame.
     case payment = 0x30
+    /// A group note. Each member gets their own encrypted copy. Relays still only see the outer frame.
+    case groupNote = 0x31
+    /// Id of a payment whose signed payload a wallet has accepted. No payload is included.
+    case paymentReceipt = 0x32
 }
 
 struct MeshPacket: Equatable {

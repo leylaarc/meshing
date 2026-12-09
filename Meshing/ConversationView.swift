@@ -10,6 +10,7 @@ struct ConversationView: View {
     @State private var confirmingDelete = false
     @State private var confirmingBlock = false
     @State private var showingPay = false
+    @State private var showingSignedPayment = false
 
     private var thread: StoredThread? {
         model.store.thread(for: peerHex)
@@ -19,11 +20,21 @@ struct ConversationView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 5) {
+                    LazyVStack(spacing: 8) {
+                        if thread?.isGroup == true {
+                            Text(memberLine)
+                                .font(.caption)
+                                .foregroundStyle(MeshingTheme.muted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.bottom, 4)
+                        }
                         ForEach(grouped, id: \.day) { group in
                             Text(group.day)
-                                .font(.caption2)
-                                .foregroundStyle(MeshingTheme.muted)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(MeshingTheme.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(MeshingTheme.accent.opacity(0.14), in: Capsule())
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
                             ForEach(group.messages) { message in
@@ -59,7 +70,11 @@ struct ConversationView: View {
                         dismiss()
                     }
                     Button("Delete chat", role: .destructive) { confirmingDelete = true }
-                    Button("Block", role: .destructive) { confirmingBlock = true }
+                    if thread?.isGroup == true {
+                        Button("Leave group", role: .destructive) { confirmingBlock = true }
+                    } else {
+                        Button("Block", role: .destructive) { confirmingBlock = true }
+                    }
                 } label: {
                     Image(systemName: "ellipsis")
                 }
@@ -75,14 +90,20 @@ struct ConversationView: View {
         } message: {
             Text("Messages in this chat are removed from this phone. \(thread?.title ?? "They") can still reach you.")
         }
-        .confirmationDialog("Block \(thread?.title ?? "this phone")?", isPresented: $confirmingBlock, titleVisibility: .visible) {
-            Button("Block", role: .destructive) {
-                model.store.block(peerHex: peerHex, name: thread?.title ?? "Phone")
+        .confirmationDialog(thread?.isGroup == true ? "Leave this group?" : "Block \(thread?.title ?? "this phone")?", isPresented: $confirmingBlock, titleVisibility: .visible) {
+            Button(thread?.isGroup == true ? "Leave group" : "Block", role: .destructive) {
+                if thread?.isGroup == true {
+                    model.store.deleteThread(peerHex)
+                } else {
+                    model.store.block(peerHex: peerHex, name: thread?.title ?? "Phone")
+                }
                 dismiss()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This chat is removed. Later messages from this phone stay hidden, and they are not told.")
+            Text(thread?.isGroup == true
+                 ? "This group is removed from this phone. The others are not told."
+                 : "This chat is removed. Later messages from this phone stay hidden, and they are not told.")
         }
         .foregroundStyle(MeshingTheme.text)
         .sheet(isPresented: $showingRetention) {
@@ -91,6 +112,14 @@ struct ConversationView: View {
                 showingRetention = false
             }
             .presentationDetents([.medium])
+            .presentationBackground(MeshingTheme.background)
+        }
+        .sheet(isPresented: $showingSignedPayment) {
+            SignedPaymentSheet { asset, note, payload in
+                model.sendPayment(asset: asset, note: note, signedPayload: payload, to: peerHex)
+                showingSignedPayment = false
+            }
+            .presentationDetents([.medium, .large])
             .presentationBackground(MeshingTheme.background)
         }
         .sheet(isPresented: $showingPay) {
@@ -128,6 +157,17 @@ struct ConversationView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(alignment: .bottom, spacing: 8) {
+                if thread?.isGroup != true {
+                    Button { showingSignedPayment = true } label: {
+                        Image(systemName: "arrow.left.arrow.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(MeshingTheme.accent)
+                            .frame(width: 32, height: 32)
+                            .background(MeshingTheme.surfaceRaised, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Send a signed payment")
+                }
                 Button { showingPay = true } label: {
                     Image(systemName: "bolt.fill")
                         .font(.caption.weight(.bold))
@@ -138,20 +178,24 @@ struct ConversationView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Send Cashu")
                 TextField("Message", text: $draft, axis: .vertical)
-                    .font(.subheadline)
+                    .font(.body)
                     .lineLimit(1...4)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 22))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 22)
+                            .stroke(MeshingTheme.accent.opacity(0.35), lineWidth: 1)
+                    }
                     .foregroundStyle(MeshingTheme.text)
                 Button {
                     model.send(text: draft, to: peerHex)
                     draft = ""
                 } label: {
                     Image(systemName: "arrow.up")
-                        .font(.caption.weight(.bold))
+                        .font(.body.weight(.bold))
                         .foregroundStyle(canSend ? MeshingTheme.outgoingText : MeshingTheme.muted)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 38, height: 38)
                         .background(Circle().fill(canSend ? MeshingTheme.accent : MeshingTheme.surfaceRaised))
                 }
                 .disabled(!canSend)
@@ -162,8 +206,13 @@ struct ConversationView: View {
         .padding(.bottom, 8)
         .background(MeshingTheme.background)
         .overlay(alignment: .top) {
-            Rectangle().fill(MeshingTheme.line).frame(height: 1)
+            Rectangle().fill(MeshingTheme.accent.opacity(0.22)).frame(height: 1)
         }
+    }
+
+    private var memberLine: String {
+        let names = thread?.members.map(\.name).filter { !$0.isEmpty } ?? []
+        return names.joined(separator: ", ")
     }
 
     private var canSend: Bool {
@@ -178,18 +227,25 @@ struct ConversationView: View {
     }
 
     private func bubble(_ message: StoredMessage) -> some View {
-        let links = message.kind == "text" ? PaymentLinks.chips(in: message.text) : []
+        let links = message.kind == "text" || message.kind == "group"
+            ? PaymentLinks.chips(in: message.text)
+            : []
         return HStack(alignment: .bottom) {
             if message.outgoing { Spacer(minLength: 48) }
             VStack(alignment: message.outgoing ? .trailing : .leading, spacing: 4) {
                 VStack(alignment: .leading, spacing: 2) {
+                    if let sender = message.sender, !message.outgoing {
+                        Text(sender)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(message.outgoing ? MeshingTheme.outgoingText : MeshingTheme.accent)
+                    }
                     if message.kind == "payment" {
                         Label(message.asset ?? "Payment", systemImage: "arrow.left.arrow.right")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(message.outgoing ? MeshingTheme.outgoingText : MeshingTheme.accent)
-                        Text(message.text)
+                        Text(message.text.isEmpty ? "Signed payment" : message.text)
                             .font(.subheadline)
-                        Text("On the way until a phone with internet can submit it.")
+                        Text(paymentStatus(message))
                             .font(.caption2)
                             .foregroundStyle(message.outgoing ? MeshingTheme.outgoingText.opacity(0.7) : MeshingTheme.muted)
                     } else {
@@ -219,6 +275,19 @@ struct ConversationView: View {
             }
             if !message.outgoing { Spacer(minLength: 48) }
         }
+    }
+
+    private func paymentStatus(_ message: StoredMessage) -> String {
+        if message.submitted {
+            if message.outgoing {
+                return "Their phone handed it to a wallet. This phone does not know if it was paid."
+            }
+            return "Handed to a wallet on this phone. This phone does not know if it was paid."
+        }
+        if message.outgoing {
+            return "On the way until their phone can submit it."
+        }
+        return "On the way until a phone with internet can submit it."
     }
 
     @ViewBuilder
@@ -278,13 +347,13 @@ private struct PaymentChipRow: View {
 
     @ViewBuilder
     private func chip(_ link: PaymentLinks.Link) -> some View {
-        let saved = link.kind == .cashu && model.wallet.contains(link.value)
-        let label = chipLabel(link, saved: saved)
+        let hold = link.kind == .cashu ? model.wallet.hold(link.value) : .absent
+        let label = chipLabel(link, hold: hold)
         if link.kind == .lightning, let url = url(for: link) {
             Button { openURL(url) } label: { label }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Lightning payment. Opens in a wallet.")
-        } else if link.kind == .cashu, !outgoing, !saved {
+        } else if link.kind == .cashu, !outgoing, hold == .absent {
             Button {
                 claimError = model.saveCashu(link.value)
             } label: {
@@ -294,7 +363,16 @@ private struct PaymentChipRow: View {
             .accessibilityLabel("Cashu payment. Saves it on this phone.")
         } else {
             label
-                .accessibilityLabel(saved ? "Cashu payment saved on this phone." : "Cashu payment you sent.")
+                .accessibilityLabel(cashuLabel(hold, outgoing: outgoing))
+        }
+    }
+
+    private func cashuLabel(_ hold: CashuHold, outgoing: Bool) -> String {
+        if outgoing { return "Cashu payment you sent." }
+        switch hold {
+        case .saved: return "Cashu payment saved on this phone."
+        case .pending: return "Cashu payment on the way until the mint swaps it."
+        case .absent: return "Cashu payment."
         }
     }
 
@@ -302,16 +380,104 @@ private struct PaymentChipRow: View {
         URL(string: link.value)
     }
 
-    private func chipLabel(_ link: PaymentLinks.Link, saved: Bool) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: link.kind == .lightning ? "bolt.fill" : (saved ? "checkmark.circle.fill" : "circle.hexagongrid.fill"))
-            Text(link.kind == .lightning ? "Lightning" : (saved ? "Saved" : "Cashu"))
+    private func chipLabel(_ link: PaymentLinks.Link, hold: CashuHold) -> some View {
+        let title: String
+        let symbol: String
+        if link.kind == .lightning {
+            title = "Lightning"
+            symbol = "bolt.fill"
+        } else {
+            switch hold {
+            case .saved:
+                title = "Saved"
+                symbol = "checkmark.circle.fill"
+            case .pending:
+                title = "On the way"
+                symbol = "clock"
+            case .absent:
+                title = "Cashu"
+                symbol = "circle.hexagongrid.fill"
+            }
+        }
+        return HStack(spacing: 4) {
+            Image(systemName: symbol)
+            Text(title)
         }
         .font(.caption2.weight(.semibold))
         .foregroundStyle(MeshingTheme.accent)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(MeshingTheme.surfaceRaised, in: Capsule())
+    }
+}
+
+private struct SignedPaymentSheet: View {
+    var onSend: (String, String, Data) -> Void
+    @State private var asset = "lightning"
+    @State private var note = ""
+    @State private var payload = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Signed payment")
+                    .font(.headline)
+                Text("Paste the payload your wallet already signed. This phone keeps those bytes until a wallet accepts them.")
+                    .font(.subheadline)
+                    .foregroundStyle(MeshingTheme.muted)
+            }
+            field("Asset", text: $asset)
+            field("Note", text: $note)
+            field("Signed payload", text: $payload)
+            Text("\(payloadBytes.count) of 255 bytes")
+                .font(.caption2)
+                .foregroundStyle(payloadBytes.count <= 255 ? MeshingTheme.muted : MeshingTheme.accent)
+            Button {
+                onSend(trimmed(asset), trimmed(note), payloadBytes)
+            } label: {
+                Text("Send")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .foregroundStyle(canSend ? MeshingTheme.outgoingText : MeshingTheme.muted)
+                    .background(canSend ? MeshingTheme.accent : MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            Spacer(minLength: 0)
+        }
+        .padding(MeshingTheme.screenInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(MeshingTheme.background)
+        .foregroundStyle(MeshingTheme.text)
+    }
+
+    private var payloadBytes: Data {
+        Data(trimmed(payload).utf8)
+    }
+
+    private var canSend: Bool {
+        let assetCount = Data(trimmed(asset).utf8).count
+        let noteCount = Data(trimmed(note).utf8).count
+        return assetCount > 0 && assetCount <= 255 && noteCount <= 255 && !payloadBytes.isEmpty && payloadBytes.count <= 255
+    }
+
+    private func trimmed(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func field(_ title: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(MeshingTheme.muted)
+            TextField(title, text: text, axis: .vertical)
+                .lineLimit(1...4)
+                .font(.subheadline)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+        }
     }
 }
 
@@ -327,7 +493,7 @@ private struct PaySheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Send Cashu")
                     .font(.headline)
-                Text("This phone holds \(balance) sats. A send uses exact notes, with no change from the mint.")
+                Text("This phone holds \(balance) sats the mint has swapped. A send uses notes that add up exactly.")
                     .font(.subheadline)
                     .foregroundStyle(MeshingTheme.muted)
             }
@@ -386,12 +552,12 @@ private struct RetentionSheet: View {
                 ForEach(Array(Retention.allCases.enumerated()), id: \.element.id) { index, option in
                     Button { onPick(option) } label: {
                         HStack(alignment: .center, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 Text(option.title)
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.body.weight(.semibold))
                                     .foregroundStyle(MeshingTheme.text)
                                 Text(option.detail)
-                                    .font(.caption)
+                                    .font(.subheadline)
                                     .foregroundStyle(MeshingTheme.muted)
                                     .multilineTextAlignment(.leading)
                             }
@@ -399,8 +565,8 @@ private struct RetentionSheet: View {
                             Image(systemName: option == current ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(option == current ? MeshingTheme.accent : MeshingTheme.line)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -410,6 +576,9 @@ private struct RetentionSheet: View {
                 }
             }
             .background(MeshingTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16).stroke(MeshingTheme.line, lineWidth: 1)
+            }
             Spacer(minLength: 0)
         }
         .padding(MeshingTheme.screenInset)

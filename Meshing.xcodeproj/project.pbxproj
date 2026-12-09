@@ -14,6 +14,7 @@
 		A10000000000000000000005 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* OnboardingView.swift */; };
 		A10000000000000000000006 /* ChatListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* ChatListView.swift */; };
 		A10000000000000000000007 /* ConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* ConversationView.swift */; };
+		A1000000000000000000000D /* GroupStartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000D /* GroupStartView.swift */; };
 		A10000000000000000000008 /* NearbyPeopleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* NearbyPeopleView.swift */; };
 		A10000000000000000000009 /* MeshCore in Frameworks */ = {isa = PBXBuildFile; productRef = A50000000000000000000002 /* MeshCore */; };
 		A1000000000000000000000B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000B /* Assets.xcassets */; };
@@ -28,6 +29,7 @@
 		A20000000000000000000005 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		A20000000000000000000006 /* ChatListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatListView.swift; sourceTree = "<group>"; };
 		A20000000000000000000007 /* ConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationView.swift; sourceTree = "<group>"; };
+		A2000000000000000000000D /* GroupStartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupStartView.swift; sourceTree = "<group>"; };
 		A20000000000000000000008 /* NearbyPeopleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbyPeopleView.swift; sourceTree = "<group>"; };
 		A20000000000000000000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A2000000000000000000000A /* Meshing.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Meshing.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -65,6 +67,7 @@
 				A20000000000000000000005 /* OnboardingView.swift */,
 				A20000000000000000000006 /* ChatListView.swift */,
 				A20000000000000000000007 /* ConversationView.swift */,
+				A2000000000000000000000D /* GroupStartView.swift */,
 				A20000000000000000000008 /* NearbyPeopleView.swift */,
 				A20000000000000000000009 /* Info.plist */,
 				A2000000000000000000000C /* PrivacyInfo.xcprivacy */,
@@ -146,6 +149,7 @@
 				A10000000000000000000005 /* OnboardingView.swift in Sources */,
 				A10000000000000000000006 /* ChatListView.swift in Sources */,
 				A10000000000000000000007 /* ConversationView.swift in Sources */,
+				A1000000000000000000000D /* GroupStartView.swift in Sources */,
 				A10000000000000000000008 /* NearbyPeopleView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

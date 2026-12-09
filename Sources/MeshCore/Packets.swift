@@ -167,6 +167,83 @@ struct PaymentEnvelope: Equatable {
     }
 }
 
+struct GroupNote: Equatable {
+    var messageID: String
+    var groupID: String
+    var title: String
+    var senderName: String
+    var content: String
+    var memberIDs: [Data]
+    var memberNames: [String]
+
+    func encode() -> Data? {
+        guard let id = messageID.data(using: .utf8), id.count <= 255,
+              let group = groupID.data(using: .utf8), group.count <= 255,
+              let titleData = title.data(using: .utf8), titleData.count <= 255,
+              let sender = senderName.data(using: .utf8), sender.count <= 255,
+              let body = content.data(using: .utf8), body.count <= PrivateText.maxUTF8Bytes,
+              !memberIDs.isEmpty,
+              memberIDs.allSatisfy({ $0.count == 8 }) else { return nil }
+        let packed = memberIDs.reduce(into: Data()) { $0.append($1) }
+        guard packed.count <= 255 else { return nil }
+        let names = memberNames.joined(separator: "\n")
+        guard let namesData = names.data(using: .utf8), namesData.count <= 255 else { return nil }
+        var writer = TLVWriter()
+        writer.append(0x00, id)
+        writer.append(0x01, group)
+        writer.append(0x02, titleData)
+        writer.append(0x03, sender)
+        writer.append(0x04, body)
+        writer.append(0x05, packed)
+        writer.append(0x06, namesData)
+        return writer.data
+    }
+
+    static func decode(_ data: Data) -> GroupNote? {
+        var reader = TLVReader(data)
+        var messageID: String?
+        var groupID: String?
+        var title: String?
+        var senderName: String?
+        var content: String?
+        var memberIDs: [Data]?
+        var memberNames: [String]?
+        while true {
+            switch reader.next() {
+            case .end:
+                guard let messageID, let groupID, let title, let senderName, let content, let memberIDs,
+                      !memberIDs.isEmpty else { return nil }
+                return GroupNote(
+                    messageID: messageID,
+                    groupID: groupID,
+                    title: title,
+                    senderName: senderName,
+                    content: content,
+                    memberIDs: memberIDs,
+                    memberNames: memberNames ?? []
+                )
+            case .malformed:
+                return nil
+            case .entry(let tag, let value):
+                switch tag {
+                case 0x00: messageID = String(data: value, encoding: .utf8)
+                case 0x01: groupID = String(data: value, encoding: .utf8)
+                case 0x02: title = String(data: value, encoding: .utf8)
+                case 0x03: senderName = String(data: value, encoding: .utf8)
+                case 0x04: content = String(data: value, encoding: .utf8)
+                case 0x05:
+                    guard value.count % 8 == 0, value.count > 0 else { return nil }
+                    memberIDs = stride(from: 0, to: value.count, by: 8).map { value.subdata(in: $0..<($0 + 8)) }
+                case 0x06:
+                    memberNames = String(data: value, encoding: .utf8)?.components(separatedBy: "\n")
+                default:
+                    return nil
+                }
+            }
+        }
+    }
+}
+
 enum TypedPayload {
     static func wrap(_ type: NoiseContentType, _ body: Data) -> Data {
         var data = Data([type.rawValue])

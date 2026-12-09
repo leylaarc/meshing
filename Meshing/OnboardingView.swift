@@ -105,6 +105,9 @@ struct OnboardingView: View {
                     .submitLabel(.done)
                     .padding(14)
                     .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12).stroke(MeshingTheme.accent.opacity(0.35), lineWidth: 1)
+                    }
             }
             Label("Leave Bluetooth on. Meshing needs it to find people and to pass messages along.", systemImage: "dot.radiowaves.left.and.right")
                 .font(.subheadline)
@@ -130,6 +133,9 @@ struct OnboardingView: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(MeshingTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16).stroke(MeshingTheme.line, lineWidth: 1)
+        }
     }
 
     private func fact(_ title: String, detail: String, symbol: String) -> some View {
@@ -181,6 +187,9 @@ struct NameTagSheet: View {
                     .submitLabel(.done)
                     .padding(14)
                     .background(MeshingTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12).stroke(MeshingTheme.accent.opacity(0.35), lineWidth: 1)
+                    }
                     .onSubmit(save)
                 Spacer(minLength: 0)
             }

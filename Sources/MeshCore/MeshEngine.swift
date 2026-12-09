@@ -43,9 +43,15 @@ public enum DeliveryStatus: String, Codable, Equatable {
     case delivered
 }
 
+public struct GroupPerson: Equatable {
+    public var id: String
+    public var name: String
+}
+
 public enum MeshContent: Equatable {
     case text(String)
-    case payment(asset: String, note: String)
+    case payment(asset: String, note: String, signedPayload: Data)
+    case group(id: String, title: String, sender: String, text: String, members: [GroupPerson])
 }
 
 public struct NearbyPeer: Equatable, Identifiable {
@@ -67,6 +73,8 @@ public enum MeshEvent: Equatable {
     case peers([NearbyPeer])
     case incoming(IncomingChat)
     case delivery(id: String, status: DeliveryStatus)
+    /// The other phone's wallet accepted the payment with this id.
+    case paymentAccepted(id: String)
     case radio(Bool)
 }
 
@@ -143,6 +151,30 @@ public final class MeshEngine {
         return enqueue(TypedPayload.wrap(.privateMessage, body), to: peerID, messageID: messageID)
     }
 
+    /// One member's encrypted copy of a group note. `messageID` is this copy's id, so a delivery ack maps back to it.
+    @discardableResult
+    public func sendGroupNote(
+        messageID: String,
+        groupID: String,
+        title: String,
+        senderName: String,
+        text: String,
+        memberIDs: [Data],
+        memberNames: [String],
+        to peerID: Data
+    ) -> DeliveryStatus {
+        guard let body = GroupNote(
+            messageID: messageID,
+            groupID: groupID,
+            title: title,
+            senderName: senderName,
+            content: text,
+            memberIDs: memberIDs,
+            memberNames: memberNames
+        ).encode() else { return .waiting }
+        return enqueue(TypedPayload.wrap(.groupNote, body), to: peerID, messageID: messageID)
+    }
+
     /// Queues a signed payment inside the same encrypted packet type relays already forward.
     @discardableResult
     public func sendPayment(
@@ -161,6 +193,18 @@ public final class MeshEngine {
             return .waiting
         }
         return enqueue(TypedPayload.wrap(.payment, body), to: peerID, messageID: messageID)
+    }
+
+    /// Tells the sender that a wallet accepted the payment. The body is only the message id.
+    @discardableResult
+    public func sendPaymentReceipt(for messageID: String, to peerID: Data) -> DeliveryStatus {
+        let body = Data(messageID.utf8)
+        guard !messageID.isEmpty, body.count <= 255 else { return .waiting }
+        return enqueue(
+            TypedPayload.wrap(.paymentReceipt, body),
+            to: peerID,
+            messageID: PaymentReceipt.outboxID(for: messageID)
+        )
     }
 
     public func handleIncoming(_ data: Data, from link: String?) {
@@ -407,11 +451,40 @@ public final class MeshEngine {
                 onEvent?(.incoming(IncomingChat(
                     messageID: payment.messageID,
                     from: packet.senderID,
-                    content: .payment(asset: payment.asset, note: payment.note),
-                    sentAt: Date()
+                    content: .payment(
+                        asset: payment.asset,
+                        note: payment.note,
+                        signedPayload: payment.signedPayload
+                    ),
+                    sentAt: Date(timeIntervalSince1970: TimeInterval(packet.timestamp) / 1000)
                 )))
             }
             sendDeliveryAck(for: payment.messageID, to: packet.senderID)
+        case .paymentReceipt:
+            guard let messageID = String(data: body, encoding: .utf8), !messageID.isEmpty else { return }
+            onEvent?(.paymentAccepted(id: messageID))
+            sendDeliveryAck(for: PaymentReceipt.outboxID(for: messageID), to: packet.senderID)
+        case .groupNote:
+            guard let note = GroupNote.decode(body) else { return }
+            if incomingIDs.insert(note.messageID).inserted {
+                let names = note.memberNames
+                let members = note.memberIDs.enumerated().map { index, id in
+                    GroupPerson(id: id.peerHex, name: index < names.count ? names[index] : "")
+                }
+                onEvent?(.incoming(IncomingChat(
+                    messageID: note.messageID,
+                    from: packet.senderID,
+                    content: .group(
+                        id: note.groupID,
+                        title: note.title,
+                        sender: note.senderName,
+                        text: note.content,
+                        members: members
+                    ),
+                    sentAt: Date(timeIntervalSince1970: TimeInterval(packet.timestamp) / 1000)
+                )))
+            }
+            sendDeliveryAck(for: note.messageID, to: packet.senderID)
         case .readReceipt:
             break
         }
