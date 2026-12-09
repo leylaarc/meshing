@@ -1,3 +1,4 @@
+import MeshCore
 import SwiftUI
 
 struct ChatListView: View {
@@ -260,10 +261,15 @@ struct ChatListView: View {
     }
 
     private func preview(_ message: StoredMessage?) -> String {
-        guard let message else { return "Say hello" }
-        if message.kind == "payment" { return "Payment on the way" }
-        return message.text
+        messagePreview(message)
     }
+}
+
+private func messagePreview(_ message: StoredMessage?) -> String {
+    guard let message else { return "Say hello" }
+    if message.kind == "payment" { return "Payment on the way" }
+    if let title = PaymentLinks.listTitle(for: message.text) { return title }
+    return message.text
 }
 
 private struct ArchivedChatsView: View {
@@ -285,7 +291,7 @@ private struct ArchivedChatsView: View {
                                 Text(thread.title)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(MeshingTheme.text)
-                                Text(thread.lastMessage?.text ?? "Say hello")
+                                Text(messagePreview(thread.lastMessage))
                                     .font(.caption)
                                     .foregroundStyle(MeshingTheme.muted)
                                     .lineLimit(1)

@@ -1,5 +1,7 @@
+import CryptoKit
 import Foundation
 import MeshCore
+import Security
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -8,6 +10,7 @@ import UserNotifications
 final class AppModel: ObservableObject {
     @Published var nearby: [NearbyPeer] = []
     @Published var radioOn = false
+    @Published private(set) var wallet: PocketWallet
     let store: ChatStore
 
     private var mesh: BluetoothMesh?
@@ -16,6 +19,7 @@ final class AppModel: ObservableObject {
 
     init(store: ChatStore) {
         self.store = store
+        self.wallet = WalletSeal.load()
         if store.hasNickname {
             startIfNeeded()
         }
@@ -79,10 +83,31 @@ final class AppModel: ObservableObject {
         activePeer = peer.id
     }
 
+    /// Saves an incoming Cashu token into the pocket wallet. The proofs stay on this phone.
+    @discardableResult
+    func saveCashu(_ raw: String) -> String? {
+        do {
+            _ = try wallet.claim(raw)
+            WalletSeal.save(wallet)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Sends an exact unspent note as one chat message.
+    func sendCashu(amount: Int, memo: String, to peerHex: String) throws {
+        guard Hex.decode(peerHex) != nil else { return }
+        let token = try wallet.send(amount: amount, memo: memo, maxUTF8Bytes: PrivateMessageLimit.bytes)
+        WalletSeal.save(wallet)
+        send(text: token, to: peerHex)
+    }
+
     func send(text: String, to peerHex: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let peerID = Hex.decode(peerHex) else { return }
-        for part in Self.chunks(trimmed) {
+        guard let parts = Self.chunks(trimmed) else { return }
+        for part in parts {
             let id = UUID().uuidString
             let message = StoredMessage(
                 id: id,
@@ -140,7 +165,8 @@ final class AppModel: ObservableObject {
                 )
             }
             store.appendIncoming(peerHex: peerHex, title: title, message: message)
-            notify(title: title, body: message.text, id: message.id, peerHex: peerHex)
+            let preview = PaymentLinks.listTitle(for: message.text) ?? message.text
+            notify(title: title, body: preview, id: message.id, peerHex: peerHex)
         case .delivery(let id, let status):
             store.updateStatus(messageID: id, status: status)
         case .radio(let on):
@@ -164,23 +190,77 @@ final class AppModel: ObservableObject {
     }
 
     /// BitChat private texts are capped at 255 UTF-8 bytes. Longer notes go out as several messages.
-    static func chunks(_ text: String) -> [String] {
-        var parts: [String] = []
-        var current = ""
-        for character in text {
-            let next = current + String(character)
-            if next.utf8.count > PrivateMessageLimit.bytes {
-                if !current.isEmpty { parts.append(current) }
-                current = String(character)
-            } else {
-                current = next
-            }
-        }
-        if !current.isEmpty { parts.append(current) }
-        return parts
+    /// A Cashu token or Lightning link stays whole. If one cannot fit, the message is not sent.
+    static func chunks(_ text: String) -> [String]? {
+        PaymentLinks.chunks(text, limit: PrivateMessageLimit.bytes)
     }
 }
 
 enum PrivateMessageLimit {
     static let bytes = 255
+}
+
+/// The pocket wallet is bearer secrets, so the file is sealed with a key that stays in the Keychain.
+private enum WalletSeal {
+    private static let service = "meshing.wallet"
+    private static let account = "seal"
+
+    static func load() -> PocketWallet {
+        guard let key = key(),
+              let sealed = try? Data(contentsOf: fileURL),
+              let box = try? AES.GCM.SealedBox(combined: sealed),
+              let plain = try? AES.GCM.open(box, using: key),
+              let wallet = try? JSONDecoder().decode(PocketWallet.self, from: plain) else {
+            return PocketWallet()
+        }
+        return wallet
+    }
+
+    static func save(_ wallet: PocketWallet) {
+        guard let key = key(),
+              let plain = try? JSONEncoder().encode(wallet),
+              let sealed = try? AES.GCM.seal(plain, using: key).combined else { return }
+        try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? sealed.write(to: fileURL, options: .atomic)
+    }
+
+    private static var fileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("Meshing", isDirectory: true).appendingPathComponent("wallet.sealed")
+    }
+
+    private static func key() -> SymmetricKey? {
+        if let existing = readKey() { return existing }
+        let created = SymmetricKey(size: .bits256)
+        let raw = created.withUnsafeBytes { Data($0) }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecValueData as String: raw
+        ]
+        SecItemDelete([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ] as CFDictionary)
+        guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { return nil }
+        return created
+    }
+
+    private static func readKey() -> SymmetricKey? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let raw = item as? Data, raw.count == 32 else { return nil }
+        return SymmetricKey(data: raw)
+    }
 }
