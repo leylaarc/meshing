@@ -82,7 +82,8 @@ final class AppModel: ObservableObject {
     func send(text: String, to peerHex: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let peerID = Hex.decode(peerHex) else { return }
-        for part in Self.chunks(trimmed) {
+        guard let parts = Self.chunks(trimmed) else { return }
+        for part in parts {
             let id = UUID().uuidString
             let message = StoredMessage(
                 id: id,
@@ -140,7 +141,8 @@ final class AppModel: ObservableObject {
                 )
             }
             store.appendIncoming(peerHex: peerHex, title: title, message: message)
-            notify(title: title, body: message.text, id: message.id, peerHex: peerHex)
+            let preview = PaymentLinks.listTitle(for: message.text) ?? message.text
+            notify(title: title, body: preview, id: message.id, peerHex: peerHex)
         case .delivery(let id, let status):
             store.updateStatus(messageID: id, status: status)
         case .radio(let on):
@@ -164,20 +166,9 @@ final class AppModel: ObservableObject {
     }
 
     /// BitChat private texts are capped at 255 UTF-8 bytes. Longer notes go out as several messages.
-    static func chunks(_ text: String) -> [String] {
-        var parts: [String] = []
-        var current = ""
-        for character in text {
-            let next = current + String(character)
-            if next.utf8.count > PrivateMessageLimit.bytes {
-                if !current.isEmpty { parts.append(current) }
-                current = String(character)
-            } else {
-                current = next
-            }
-        }
-        if !current.isEmpty { parts.append(current) }
-        return parts
+    /// A Cashu token or Lightning link stays whole. If one cannot fit, the message is not sent.
+    static func chunks(_ text: String) -> [String]? {
+        PaymentLinks.chunks(text, limit: PrivateMessageLimit.bytes)
     }
 }
 

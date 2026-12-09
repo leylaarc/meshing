@@ -110,6 +110,34 @@ final class MeshCoreTests: XCTestCase {
         _ = network
     }
 
+    func testPaymentLinksInChatText() {
+        let cashu = "cashuA" + String(repeating: "ab", count: 8)
+        XCTAssertEqual(PaymentLinks.chips(in: "hello"), [])
+        XCTAssertEqual(PaymentLinks.chips(in: cashu).map(\.value), [cashu])
+        XCTAssertEqual(PaymentLinks.chips(in: "pay cashu:\(cashu) thanks").map(\.value), [cashu])
+        XCTAssertEqual(PaymentLinks.listTitle(for: cashu), "Cashu")
+        XCTAssertNil(PaymentLinks.listTitle(for: "coffee \(cashu)"))
+
+        let invoice = "lnbc1" + String(repeating: "q", count: 20)
+        let links = PaymentLinks.chips(in: "bolt \(invoice).")
+        XCTAssertEqual(links.map(\.value), ["lightning:\(invoice)"])
+        XCTAssertEqual(PaymentLinks.listTitle(for: "lightning:\(invoice)"), "Lightning")
+        XCTAssertEqual(PaymentLinks.chips(in: "not\(cashu)"), [])
+
+        let repeated = PaymentLinks.chips(in: "\(cashu) \(cashu)")
+        XCTAssertEqual(repeated.count, 1)
+
+        XCTAssertEqual(PaymentLinks.chips(in: "lightning:\(invoice)").map(\.value), ["lightning:\(invoice)"])
+        XCTAssertEqual(PaymentLinks.chunks("hello", limit: 255), ["hello"])
+        XCTAssertEqual(PaymentLinks.chunks(String(repeating: "a", count: 300), limit: 255)?.count, 2)
+        let packed = String(repeating: "a", count: 250) + " " + cashu
+        let parts = PaymentLinks.chunks(packed, limit: 255)
+        XCTAssertEqual(parts?.count, 2)
+        XCTAssertEqual(parts?.last, cashu)
+        let tooLong = "cashuB" + String(repeating: "z", count: 260)
+        XCTAssertNil(PaymentLinks.chunks(tooLong, limit: 255))
+    }
+
     func testPaymentRidesInsideEncryptedPacket() {
         let alice = node("Ada")
         let charlie = node("Chen")
