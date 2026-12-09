@@ -91,6 +91,13 @@ public final class BluetoothMesh: NSObject {
         }
     }
 
+    /// Tells the sender that a wallet on this phone accepted the payment.
+    public func sendPaymentReceipt(for messageID: String, to peerID: Data) {
+        queue.async { [weak self] in
+            self?.engine.sendPaymentReceipt(for: messageID, to: peerID)
+        }
+    }
+
     public func setNickname(_ nickname: String) {
         queue.async { [weak self] in
             self?.engine.rename(nickname)

@@ -12,6 +12,8 @@ struct StoredMessage: Codable, Identifiable, Equatable {
     /// Signed payment bytes. Cleared once a wallet accepts them.
     var payload: Data?
     var submitted: Bool
+    /// This phone still needs to tell the sender that a wallet accepted the payment.
+    var receiptPending: Bool
 
     init(
         id: String,
@@ -22,7 +24,8 @@ struct StoredMessage: Codable, Identifiable, Equatable {
         status: String,
         sentAt: Date,
         payload: Data? = nil,
-        submitted: Bool = false
+        submitted: Bool = false,
+        receiptPending: Bool = false
     ) {
         self.id = id
         self.text = text
@@ -33,6 +36,7 @@ struct StoredMessage: Codable, Identifiable, Equatable {
         self.sentAt = sentAt
         self.payload = payload
         self.submitted = submitted
+        self.receiptPending = receiptPending
     }
 
     init(from decoder: Decoder) throws {
@@ -46,6 +50,7 @@ struct StoredMessage: Codable, Identifiable, Equatable {
         sentAt = try container.decode(Date.self, forKey: .sentAt)
         payload = try container.decodeIfPresent(Data.self, forKey: .payload)
         submitted = try container.decodeIfPresent(Bool.self, forKey: .submitted) ?? false
+        receiptPending = try container.decodeIfPresent(Bool.self, forKey: .receiptPending) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -59,10 +64,11 @@ struct StoredMessage: Codable, Identifiable, Equatable {
         try container.encode(sentAt, forKey: .sentAt)
         try container.encodeIfPresent(payload, forKey: .payload)
         try container.encode(submitted, forKey: .submitted)
+        try container.encode(receiptPending, forKey: .receiptPending)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, text, kind, asset, outgoing, status, sentAt, payload, submitted
+        case id, text, kind, asset, outgoing, status, sentAt, payload, submitted, receiptPending
     }
 }
 
@@ -299,15 +305,48 @@ final class ChatStore: ObservableObject {
         }
     }
 
-    func markPaymentSubmitted(_ messageID: String) {
+    func markPaymentSubmitted(_ messageID: String, awaitReceipt: Bool) {
         var changed = false
         for threadIndex in threads.indices {
             guard let messageIndex = threads[threadIndex].messages.firstIndex(where: { $0.id == messageID }) else { continue }
             threads[threadIndex].messages[messageIndex].submitted = true
             threads[threadIndex].messages[messageIndex].payload = nil
+            if awaitReceipt {
+                threads[threadIndex].messages[messageIndex].receiptPending = true
+            }
             changed = true
         }
         if changed { save() }
+    }
+
+    func finishReceipt(_ messageID: String) {
+        var changed = false
+        for threadIndex in threads.indices {
+            guard let messageIndex = threads[threadIndex].messages.firstIndex(where: { $0.id == messageID }) else { continue }
+            guard threads[threadIndex].messages[messageIndex].receiptPending else { continue }
+            threads[threadIndex].messages[messageIndex].receiptPending = false
+            changed = true
+        }
+        if changed { save() }
+    }
+
+    func peerHex(forMessage messageID: String) -> String? {
+        threads.first { thread in thread.messages.contains { $0.id == messageID } }?.id
+    }
+
+    func outgoingPayment(_ messageID: String) -> Bool {
+        threads.contains { thread in
+            thread.messages.contains { $0.id == messageID && $0.outgoing && $0.kind == "payment" }
+        }
+    }
+
+    var pendingReceipts: [(peerHex: String, messageID: String)] {
+        threads.flatMap { thread in
+            thread.messages.compactMap { message in
+                guard message.kind == "payment", message.receiptPending else { return nil }
+                return (thread.id, message.id)
+            }
+        }
     }
 
     func updateStatus(messageID: String, status: DeliveryStatus) {
@@ -321,7 +360,11 @@ final class ChatStore: ObservableObject {
     var waitingOutgoing: [(peerHex: String, message: StoredMessage)] {
         threads.flatMap { thread in
             thread.messages
-                .filter { $0.outgoing && $0.status == DeliveryStatus.waiting.rawValue && $0.kind == "text" }
+                .filter { message in
+                    guard message.outgoing, message.status == DeliveryStatus.waiting.rawValue else { return false }
+                    if message.kind == "text" { return true }
+                    return message.kind == "payment" && message.payload != nil
+                }
                 .map { (thread.id, $0) }
         }
     }

@@ -67,6 +67,8 @@ public enum MeshEvent: Equatable {
     case peers([NearbyPeer])
     case incoming(IncomingChat)
     case delivery(id: String, status: DeliveryStatus)
+    /// The other phone's wallet accepted the payment with this id.
+    case paymentAccepted(id: String)
     case radio(Bool)
 }
 
@@ -161,6 +163,18 @@ public final class MeshEngine {
             return .waiting
         }
         return enqueue(TypedPayload.wrap(.payment, body), to: peerID, messageID: messageID)
+    }
+
+    /// Tells the sender that a wallet accepted the payment. The body is only the message id.
+    @discardableResult
+    public func sendPaymentReceipt(for messageID: String, to peerID: Data) -> DeliveryStatus {
+        let body = Data(messageID.utf8)
+        guard !messageID.isEmpty, body.count <= 255 else { return .waiting }
+        return enqueue(
+            TypedPayload.wrap(.paymentReceipt, body),
+            to: peerID,
+            messageID: PaymentReceipt.outboxID(for: messageID)
+        )
     }
 
     public func handleIncoming(_ data: Data, from link: String?) {
@@ -416,6 +430,10 @@ public final class MeshEngine {
                 )))
             }
             sendDeliveryAck(for: payment.messageID, to: packet.senderID)
+        case .paymentReceipt:
+            guard let messageID = String(data: body, encoding: .utf8), !messageID.isEmpty else { return }
+            onEvent?(.paymentAccepted(id: messageID))
+            sendDeliveryAck(for: PaymentReceipt.outboxID(for: messageID), to: packet.senderID)
         case .readReceipt:
             break
         }

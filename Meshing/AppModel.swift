@@ -79,8 +79,44 @@ final class AppModel: ObservableObject {
         mesh.start()
         for pending in store.waitingOutgoing {
             guard let peerID = Hex.decode(pending.peerHex) else { continue }
-            mesh.sendText(pending.message.text, to: peerID, messageID: pending.message.id)
+            if pending.message.kind == "payment", let payload = pending.message.payload {
+                mesh.sendPayment(
+                    asset: pending.message.asset ?? "",
+                    note: pending.message.text,
+                    signedPayload: payload,
+                    to: peerID,
+                    messageID: pending.message.id
+                )
+            } else {
+                mesh.sendText(pending.message.text, to: peerID, messageID: pending.message.id)
+            }
         }
+        for receipt in store.pendingReceipts {
+            guard let peerID = Hex.decode(receipt.peerHex) else { continue }
+            mesh.sendPaymentReceipt(for: receipt.messageID, to: peerID)
+        }
+    }
+
+    func sendPayment(asset: String, note: String, signedPayload: Data, to peerHex: String) {
+        let asset = asset.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let peerID = Hex.decode(peerHex),
+              let assetData = asset.data(using: .utf8), !assetData.isEmpty, assetData.count <= 255,
+              let noteData = note.data(using: .utf8), noteData.count <= 255,
+              !signedPayload.isEmpty, signedPayload.count <= 255 else { return }
+        let id = UUID().uuidString
+        let message = StoredMessage(
+            id: id,
+            text: note,
+            kind: "payment",
+            asset: asset,
+            outgoing: true,
+            status: DeliveryStatus.waiting.rawValue,
+            sentAt: Date(),
+            payload: signedPayload
+        )
+        store.appendOutgoing(peerHex: peerHex, message: message)
+        mesh?.sendPayment(asset: asset, note: note, signedPayload: signedPayload, to: peerID, messageID: id)
     }
 
     func finishOnboarding(name: String) {
@@ -171,7 +207,16 @@ final class AppModel: ObservableObject {
                 : message.text
             notify(title: title, body: body, id: message.id, peerHex: peerHex)
         case .delivery(let id, let status):
-            store.updateStatus(messageID: id, status: status)
+            if let paymentID = PaymentReceipt.messageID(fromOutboxID: id) {
+                if status == .delivered {
+                    store.finishReceipt(paymentID)
+                }
+            } else {
+                store.updateStatus(messageID: id, status: status)
+            }
+        case .paymentAccepted(let id):
+            guard store.outgoingPayment(id) else { break }
+            store.markPaymentSubmitted(id, awaitReceipt: false)
         case .radio(let on):
             radioOn = on
         }
@@ -197,7 +242,9 @@ final class AppModel: ObservableObject {
             return paymentSubmitter(payment)
         }
         for id in accepted {
-            store.markPaymentSubmitted(id)
+            store.markPaymentSubmitted(id, awaitReceipt: true)
+            guard let peerHex = store.peerHex(forMessage: id), let peerID = Hex.decode(peerHex) else { continue }
+            mesh?.sendPaymentReceipt(for: id, to: peerID)
         }
     }
 

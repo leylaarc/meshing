@@ -195,6 +195,41 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    func testPaymentReceiptReachesTheSenderWithoutThePayload() {
+        let secret = Data("lnbc-signed".utf8)
+        let alice = node("Ada")
+        let charlie = node("Chen")
+        let network = LineNetwork(nodes: [alice, charlie])
+        var accepted: String?
+        alice.engine.onEvent = { event in
+            if case .paymentAccepted(let id) = event { accepted = id }
+        }
+        XCTAssertEqual(
+            alice.engine.sendPayment(
+                asset: "lightning",
+                note: "coffee",
+                signedPayload: secret,
+                to: charlie.engine.identity.peerID,
+                messageID: "pay-1"
+            ),
+            .sent
+        )
+        var carried: [Data] = []
+        let forward = charlie.engine.transmit
+        charlie.engine.transmit = { frame, except in
+            carried.append(frame)
+            forward?(frame, except)
+        }
+        XCTAssertEqual(
+            charlie.engine.sendPaymentReceipt(for: "pay-1", to: alice.engine.identity.peerID),
+            .sent
+        )
+        XCTAssertEqual(accepted, "pay-1")
+        XCTAssertEqual(PaymentReceipt.messageID(fromOutboxID: PaymentReceipt.outboxID(for: "pay-1")), "pay-1")
+        XCTAssertFalse(carried.contains { $0.range(of: secret) != nil })
+        _ = network
+    }
+
     func testLostHandshakeIsSentAgain() {
         let alice = node("Ada")
         let bob = node("Bea")
