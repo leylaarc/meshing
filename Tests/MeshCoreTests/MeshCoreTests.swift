@@ -127,8 +127,72 @@ final class MeshCoreTests: XCTestCase {
             messageID: "pay-1"
         )
         XCTAssertEqual(status, .sent)
-        XCTAssertEqual(incoming?.content, .payment(asset: "lightning", note: "coffee"))
+        XCTAssertEqual(incoming?.content, .payment(asset: "lightning", note: "coffee", signedPayload: signed))
         _ = network
+    }
+
+    func testPaymentPayloadIsNotVisibleToTheRelay() {
+        let secret = Data("lnbc-audit-payload-9f3c1a".utf8)
+        let alice = node("Ada")
+        let relay = node("Relay")
+        let charlie = node("Chen")
+        var carried: [Data] = []
+        let nodes = [alice, relay, charlie]
+        for (index, node) in nodes.enumerated() {
+            node.engine.neighborCount = index == 1 ? 2 : 1
+            node.engine.transmit = { frame, _ in
+                if index == 1 { carried.append(frame) }
+                for neighbor in [index - 1, index + 1] where neighbor >= 0 && neighbor < nodes.count {
+                    nodes[neighbor].engine.handleIncoming(frame, from: "\(index)")
+                }
+            }
+        }
+        alice.engine.announce()
+        charlie.engine.announce()
+
+        var delivered: Data?
+        var relayOpened = false
+        charlie.engine.onEvent = { event in
+            if case .incoming(let chat) = event, case .payment(_, _, let payload) = chat.content {
+                delivered = payload
+            }
+        }
+        relay.engine.onEvent = { event in
+            if case .incoming = event { relayOpened = true }
+        }
+
+        XCTAssertEqual(
+            alice.engine.sendPayment(
+                asset: "lightning",
+                note: "coffee",
+                signedPayload: secret,
+                to: charlie.engine.identity.peerID,
+                messageID: "pay-audit"
+            ),
+            .sent
+        )
+        XCTAssertEqual(delivered, secret)
+        XCTAssertFalse(relayOpened)
+        XCTAssertFalse(carried.contains { $0.range(of: secret) != nil })
+    }
+
+    func testPaymentHandoffWaitsForInternet() {
+        let payment = HeldPayment(
+            messageID: "pay-1",
+            asset: "lightning",
+            note: "coffee",
+            signedPayload: Data("lnbc-signed".utf8)
+        )
+        var calls = 0
+        let submit: (HeldPayment) -> Bool = { item in
+            calls += 1
+            return item.signedPayload == payment.signedPayload
+        }
+        XCTAssertEqual(PaymentHandoff.attempt([payment], online: false, submit: submit), [])
+        XCTAssertEqual(calls, 0)
+        XCTAssertEqual(PaymentHandoff.attempt([payment], online: true, submit: { _ in false }), [])
+        XCTAssertEqual(PaymentHandoff.attempt([payment], online: true, submit: submit), ["pay-1"])
+        XCTAssertEqual(calls, 1)
     }
 
     func testLostHandshakeIsSentAgain() {

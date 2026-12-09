@@ -72,6 +72,25 @@ public final class BluetoothMesh: NSObject {
         }
     }
 
+    /// Puts an already-signed payment on the mesh. The engine queue is the only place that may send.
+    public func sendPayment(
+        asset: String,
+        note: String,
+        signedPayload: Data,
+        to peerID: Data,
+        messageID: String
+    ) {
+        queue.async { [weak self] in
+            self?.engine.sendPayment(
+                asset: asset,
+                note: note,
+                signedPayload: signedPayload,
+                to: peerID,
+                messageID: messageID
+            )
+        }
+    }
+
     public func setNickname(_ nickname: String) {
         queue.async { [weak self] in
             self?.engine.rename(nickname)

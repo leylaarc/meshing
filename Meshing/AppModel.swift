@@ -1,5 +1,6 @@
 import Foundation
 import MeshCore
+import Network
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -10,15 +11,36 @@ final class AppModel: ObservableObject {
     @Published var radioOn = false
     let store: ChatStore
 
+    /// A wallet sets this to take signed payloads once this phone has internet.
+    /// Return true only after the bytes are accepted. Return false to try again later.
+    var paymentSubmitter: ((HeldPayment) -> Bool)? {
+        didSet { flushPayments() }
+    }
+
     private var mesh: BluetoothMesh?
     private var activePeer: String?
     private var askedForNotifications = false
+    private var online = false
+    private var submitting = Set<String>()
+    private let pathMonitor = NWPathMonitor()
 
     init(store: ChatStore) {
         self.store = store
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let online = path.status == .satisfied
+            Task { @MainActor in
+                self?.online = online
+                self?.flushPayments()
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "meshing.reachability"))
         if store.hasNickname {
             startIfNeeded()
         }
+    }
+
+    deinit {
+        pathMonitor.cancel()
     }
 
     convenience init() {
@@ -128,19 +150,26 @@ final class AppModel: ObservableObject {
                     status: DeliveryStatus.delivered.rawValue,
                     sentAt: chat.sentAt
                 )
-            case .payment(let asset, let note):
+            case .payment(let asset, let note, let signedPayload):
                 message = StoredMessage(
                     id: chat.messageID,
-                    text: note.isEmpty ? "Signed payment is on the way" : note,
+                    text: note,
                     kind: "payment",
                     asset: asset,
                     outgoing: false,
                     status: DeliveryStatus.delivered.rawValue,
-                    sentAt: chat.sentAt
+                    sentAt: chat.sentAt,
+                    payload: signedPayload
                 )
             }
             store.appendIncoming(peerHex: peerHex, title: title, message: message)
-            notify(title: title, body: message.text, id: message.id, peerHex: peerHex)
+            if message.kind == "payment" {
+                flushPayments()
+            }
+            let body = message.kind == "payment"
+                ? (message.text.isEmpty ? "Payment on the way" : message.text)
+                : message.text
+            notify(title: title, body: body, id: message.id, peerHex: peerHex)
         case .delivery(let id, let status):
             store.updateStatus(messageID: id, status: status)
         case .radio(let on):
@@ -157,6 +186,19 @@ final class AppModel: ObservableObject {
         content.threadIdentifier = peerHex
         let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
+    }
+
+    private func flushPayments() {
+        guard online, let paymentSubmitter else { return }
+        let accepted = PaymentHandoff.attempt(store.heldPayments(), online: true) { payment in
+            guard store.heldPayments().contains(where: { $0.messageID == payment.messageID }) else { return false }
+            guard submitting.insert(payment.messageID).inserted else { return false }
+            defer { submitting.remove(payment.messageID) }
+            return paymentSubmitter(payment)
+        }
+        for id in accepted {
+            store.markPaymentSubmitted(id)
+        }
     }
 
     private func shortName(_ peerHex: String) -> String {

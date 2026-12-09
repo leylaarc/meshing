@@ -9,6 +9,61 @@ struct StoredMessage: Codable, Identifiable, Equatable {
     var outgoing: Bool
     var status: String
     var sentAt: Date
+    /// Signed payment bytes. Cleared once a wallet accepts them.
+    var payload: Data?
+    var submitted: Bool
+
+    init(
+        id: String,
+        text: String,
+        kind: String,
+        asset: String?,
+        outgoing: Bool,
+        status: String,
+        sentAt: Date,
+        payload: Data? = nil,
+        submitted: Bool = false
+    ) {
+        self.id = id
+        self.text = text
+        self.kind = kind
+        self.asset = asset
+        self.outgoing = outgoing
+        self.status = status
+        self.sentAt = sentAt
+        self.payload = payload
+        self.submitted = submitted
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        text = try container.decode(String.self, forKey: .text)
+        kind = try container.decode(String.self, forKey: .kind)
+        asset = try container.decodeIfPresent(String.self, forKey: .asset)
+        outgoing = try container.decode(Bool.self, forKey: .outgoing)
+        status = try container.decode(String.self, forKey: .status)
+        sentAt = try container.decode(Date.self, forKey: .sentAt)
+        payload = try container.decodeIfPresent(Data.self, forKey: .payload)
+        submitted = try container.decodeIfPresent(Bool.self, forKey: .submitted) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(text, forKey: .text)
+        try container.encode(kind, forKey: .kind)
+        try container.encodeIfPresent(asset, forKey: .asset)
+        try container.encode(outgoing, forKey: .outgoing)
+        try container.encode(status, forKey: .status)
+        try container.encode(sentAt, forKey: .sentAt)
+        try container.encodeIfPresent(payload, forKey: .payload)
+        try container.encode(submitted, forKey: .submitted)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, text, kind, asset, outgoing, status, sentAt, payload, submitted
+    }
 }
 
 enum Retention: String, Codable, CaseIterable, Identifiable {
@@ -226,6 +281,31 @@ final class ChatStore: ObservableObject {
                 threads[index].messages = kept
                 changed = true
             }
+        }
+        if changed { save() }
+    }
+
+    func heldPayments() -> [HeldPayment] {
+        threads.flatMap { thread in
+            thread.messages.compactMap { message in
+                guard message.kind == "payment", !message.submitted, let payload = message.payload else { return nil }
+                return HeldPayment(
+                    messageID: message.id,
+                    asset: message.asset ?? "",
+                    note: message.text,
+                    signedPayload: payload
+                )
+            }
+        }
+    }
+
+    func markPaymentSubmitted(_ messageID: String) {
+        var changed = false
+        for threadIndex in threads.indices {
+            guard let messageIndex = threads[threadIndex].messages.firstIndex(where: { $0.id == messageID }) else { continue }
+            threads[threadIndex].messages[messageIndex].submitted = true
+            threads[threadIndex].messages[messageIndex].payload = nil
+            changed = true
         }
         if changed { save() }
     }

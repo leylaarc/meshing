@@ -154,9 +154,11 @@ struct ConversationView: View {
                     Label(message.asset ?? "Payment", systemImage: "arrow.left.arrow.right")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(message.outgoing ? MeshingTheme.outgoingText : MeshingTheme.accent)
-                    Text(message.text)
+                    Text(message.text.isEmpty ? "Signed payment" : message.text)
                         .font(.subheadline)
-                    Text("On the way until a phone with internet can submit it.")
+                    Text(message.submitted
+                        ? "Handed to a wallet on this phone. This phone does not know if it was paid."
+                        : "On the way until a phone with internet can submit it.")
                         .font(.caption2)
                         .foregroundStyle(message.outgoing ? MeshingTheme.outgoingText.opacity(0.7) : MeshingTheme.muted)
                 } else {

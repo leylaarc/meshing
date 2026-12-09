@@ -261,7 +261,9 @@ struct ChatListView: View {
 
     private func preview(_ message: StoredMessage?) -> String {
         guard let message else { return "Say hello" }
-        if message.kind == "payment" { return "Payment on the way" }
+        if message.kind == "payment" {
+            return message.submitted ? "Payment handed off" : "Payment on the way"
+        }
         return message.text
     }
 }

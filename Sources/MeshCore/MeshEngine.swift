@@ -45,7 +45,7 @@ public enum DeliveryStatus: String, Codable, Equatable {
 
 public enum MeshContent: Equatable {
     case text(String)
-    case payment(asset: String, note: String)
+    case payment(asset: String, note: String, signedPayload: Data)
 }
 
 public struct NearbyPeer: Equatable, Identifiable {
@@ -407,8 +407,12 @@ public final class MeshEngine {
                 onEvent?(.incoming(IncomingChat(
                     messageID: payment.messageID,
                     from: packet.senderID,
-                    content: .payment(asset: payment.asset, note: payment.note),
-                    sentAt: Date()
+                    content: .payment(
+                        asset: payment.asset,
+                        note: payment.note,
+                        signedPayload: payment.signedPayload
+                    ),
+                    sentAt: Date(timeIntervalSince1970: TimeInterval(packet.timestamp) / 1000)
                 )))
             }
             sendDeliveryAck(for: payment.messageID, to: packet.senderID)
