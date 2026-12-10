@@ -240,3 +240,96 @@ public enum PaymentLinks {
 
     private static let trailingDelimiters = Set<Character>(".,;:!?\"'`>)]}”’“‘")
 }
+
+/// A Cashu token that does not fit in one private message travels as several `mshc` parts.
+/// A token that already fits is sent as itself, so BitChat can still read it.
+public enum CashuParts {
+    public static let marker = "mshc"
+    public static let maxParts = 8
+    public static let headerBytes = 16
+
+    public static func maxTokenBytes(limit: Int = 255) -> Int {
+        let payload = limit - headerBytes
+        guard payload > 0 else { return 0 }
+        return maxParts * payload
+    }
+
+    /// Messages to put on the mesh. One ordinary token, or numbered parts.
+    public static func wire(_ token: String, limit: Int = 255) -> [String]? {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, limit > 0 else { return nil }
+        if trimmed.utf8.count <= limit { return [trimmed] }
+        let payload = limit - headerBytes
+        guard payload > 0 else { return nil }
+        let bytes = Array(trimmed.utf8)
+        let count = (bytes.count + payload - 1) / payload
+        guard count <= maxParts, count >= 2 else { return nil }
+        let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+        var parts: [String] = []
+        for index in 0..<count {
+            let start = index * payload
+            let end = min(start + payload, bytes.count)
+            guard let body = String(bytes: bytes[start..<end], encoding: .utf8) else { return nil }
+            parts.append(marker + id + hex2(count) + hex2(index) + body)
+            guard parts[index].utf8.count <= limit else { return nil }
+        }
+        return parts
+    }
+
+    public static func parse(_ text: String) -> (id: String, count: Int, index: Int, body: String)? {
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw.hasPrefix(marker) else { return nil }
+        let bytes = Array(raw.utf8)
+        guard bytes.count >= headerBytes else { return nil }
+        let header = String(bytes: bytes[0..<headerBytes], encoding: .utf8) ?? ""
+        guard header.count == headerBytes else { return nil }
+        let idStart = header.index(header.startIndex, offsetBy: marker.count)
+        let idEnd = header.index(idStart, offsetBy: 8)
+        let countEnd = header.index(idEnd, offsetBy: 2)
+        let indexEnd = header.index(countEnd, offsetBy: 2)
+        let id = String(header[idStart..<idEnd]).lowercased()
+        guard let count = Int(header[idEnd..<countEnd], radix: 16),
+              let index = Int(header[countEnd..<indexEnd], radix: 16),
+              count >= 2, count <= maxParts, index >= 0, index < count,
+              id.count == 8, id.allSatisfy(\.isHexDigit) else { return nil }
+        let body = String(bytes: bytes[headerBytes...], encoding: .utf8) ?? ""
+        return (id, count, index, body)
+    }
+
+    public static func join(_ parts: [(index: Int, body: String)], count: Int) -> String? {
+        guard count >= 2, parts.count == count else { return nil }
+        let byIndex = Dictionary(uniqueKeysWithValues: parts.map { ($0.index, $0.body) })
+        guard byIndex.count == count else { return nil }
+        var token = ""
+        for index in 0..<count {
+            guard let piece = byIndex[index] else { return nil }
+            token += piece
+        }
+        guard token.hasPrefix("cashuA") || token.hasPrefix("cashuB") else { return nil }
+        return token
+    }
+
+    private static func hex2(_ value: Int) -> String {
+        String(format: "%02x", value)
+    }
+}
+
+public struct CashuPartBox {
+    private var bodies: [String: [Int: String]] = [:]
+    private var counts: [String: Int] = [:]
+
+    public init() {}
+
+    public mutating func add(_ text: String) -> String? {
+        guard let part = CashuParts.parse(text) else { return nil }
+        if let known = counts[part.id], known != part.count { return nil }
+        counts[part.id] = part.count
+        bodies[part.id, default: [:]][part.index] = part.body
+        let pieces = bodies[part.id] ?? [:]
+        guard pieces.count == part.count else { return nil }
+        let token = CashuParts.join(pieces.map { (index: $0.key, body: $0.value) }, count: part.count)
+        bodies[part.id] = nil
+        counts[part.id] = nil
+        return token
+    }
+}

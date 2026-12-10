@@ -28,6 +28,7 @@ final class AppModel: ObservableObject {
     private var online = false
     private var submitting = Set<String>()
     private var swappingMints = Set<String>()
+    private var cashuParts = CashuPartBox()
     private var mintPoll: Task<Void, Never>?
     private var mintInFlight = false
     private let pathMonitor = NWPathMonitor()
@@ -102,6 +103,12 @@ final class AppModel: ObservableObject {
                     to: peerID,
                     messageID: pending.message.id
                 )
+            } else if let parts = CashuParts.wire(pending.message.text, limit: PrivateMessageLimit.bytes), parts.count > 1 {
+                for (index, part) in parts.enumerated() {
+                    let partID = "\(pending.message.id).\(index)"
+                    copyOwner[partID] = pending.message.id
+                    mesh.sendText(part, to: peerID, messageID: partID)
+                }
             } else {
                 mesh.sendText(pending.message.text, to: peerID, messageID: pending.message.id)
             }
@@ -111,7 +118,13 @@ final class AppModel: ObservableObject {
             mesh.sendPaymentReceipt(for: receipt.messageID, to: peerID)
         }
         for pending in store.waitingGroups {
-            fanOut(pending.message.text, visibleID: pending.message.id, thread: pending.thread)
+            if let parts = CashuParts.wire(pending.message.text, limit: PrivateMessageLimit.bytes), parts.count > 1 {
+                for (index, part) in parts.enumerated() {
+                    fanOut(part, visibleID: pending.message.id, thread: pending.thread, part: index)
+                }
+            } else {
+                fanOut(pending.message.text, visibleID: pending.message.id, thread: pending.thread)
+            }
         }
     }
 
@@ -148,12 +161,10 @@ final class AppModel: ObservableObject {
 
     /// Asks a mint for a Lightning invoice. The notes arrive after that invoice is paid.
     func requestMint(amount: Int, mintURL: String) async -> String? {
-        let mint = mintURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard amount > 0 else { return "Enter an amount in sats." }
-        guard !mint.isEmpty else { return "Enter the mint address." }
         mintStatus = nil
         do {
-            let quote = try await CashuMint.requestQuote(mintURL: mint, amount: amount)
+            let quote = try await CashuMint.requestQuote(mintURL: CashuMint.resolvedMintURL(mintURL), amount: amount)
             rememberMint(quote)
             return nil
         } catch {
@@ -166,12 +177,85 @@ final class AppModel: ObservableObject {
         mintStatus = nil
     }
 
-    /// Sends an exact unspent note as one chat message.
-    func sendCashu(amount: Int, memo: String, to peerHex: String) throws {
-        guard Hex.decode(peerHex) != nil else { return }
-        let token = try wallet.send(amount: amount, memo: memo, maxUTF8Bytes: PrivateMessageLimit.bytes)
+    /// Sends notes as one chat message. If they do not add up, asks the mint for change first.
+    func sendCashu(amount: Int, memo: String, to peerHex: String) async -> String? {
+        guard Hex.decode(peerHex) != nil else { return nil }
+        do {
+            try sendCashuNow(amount: amount, memo: memo, to: peerHex)
+            return nil
+        } catch let error as PocketWalletError {
+            switch error {
+            case .noExactProofs, .tokenTooLong:
+                guard online else { return PocketWalletError.needsInternet.errorDescription }
+                do {
+                    try await makeChange(amount: amount)
+                    try sendCashuNow(amount: amount, memo: memo, to: peerHex)
+                    return nil
+                } catch {
+                    return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                }
+            default:
+                return error.errorDescription
+            }
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    private func sendCashuNow(amount: Int, memo: String, to peerHex: String) throws {
+        let token = try wallet.send(amount: amount, memo: memo, maxUTF8Bytes: CashuParts.maxTokenBytes(limit: PrivateMessageLimit.bytes))
         WalletSeal.save(wallet)
-        send(text: token, to: peerHex)
+        sendCashuToken(token, to: peerHex)
+    }
+
+    /// One chip in the chat. The mesh may carry that token as several 255-byte messages.
+    private func sendCashuToken(_ token: String, to peerHex: String) {
+        guard let parts = CashuParts.wire(token, limit: PrivateMessageLimit.bytes), !parts.isEmpty else { return }
+        let visibleID = UUID().uuidString
+        if let thread = store.thread(for: peerHex), thread.isGroup {
+            store.appendOutgoing(peerHex: peerHex, message: StoredMessage(
+                id: visibleID,
+                text: token,
+                kind: "group",
+                asset: nil,
+                outgoing: true,
+                status: DeliveryStatus.waiting.rawValue,
+                sentAt: Date()
+            ))
+            for (index, part) in parts.enumerated() {
+                fanOut(part, visibleID: visibleID, thread: store.thread(for: peerHex) ?? thread, part: index)
+            }
+            return
+        }
+        guard Hex.decode(peerHex) != nil, let peerID = Hex.decode(peerHex) else { return }
+        store.appendOutgoing(peerHex: peerHex, message: StoredMessage(
+            id: visibleID,
+            text: token,
+            kind: "text",
+            asset: nil,
+            outgoing: true,
+            status: DeliveryStatus.waiting.rawValue,
+            sentAt: Date()
+        ))
+        for (index, part) in parts.enumerated() {
+            let partID = parts.count == 1 ? visibleID : "\(visibleID).\(index)"
+            if parts.count > 1 { copyOwner[partID] = visibleID }
+            mesh?.sendText(part, to: peerID, messageID: partID)
+        }
+    }
+
+    private func makeChange(amount: Int) async throws {
+        guard let cover = wallet.cover(amount: amount) else {
+            throw PocketWalletError.noExactProofs(available: wallet.spendable(), requested: amount)
+        }
+        let fresh = try await CashuMint.swap(
+            mintURL: cover.mintURL,
+            unit: "sat",
+            inputs: cover.proofs,
+            sendAmount: amount
+        )
+        try wallet.replaceUnspent(mintURL: cover.mintURL, unit: "sat", spent: cover.proofs, received: fresh)
+        WalletSeal.save(wallet)
     }
 
     func sendPayment(asset: String, note: String, signedPayload: Data, to peerHex: String) {
@@ -270,15 +354,28 @@ final class AppModel: ObservableObject {
             let message: StoredMessage
             switch chat.content {
             case .text(let text):
-                message = StoredMessage(
-                    id: chat.messageID,
-                    text: text,
-                    kind: "text",
-                    asset: nil,
-                    outgoing: false,
-                    status: DeliveryStatus.delivered.rawValue,
-                    sentAt: chat.sentAt
-                )
+                if CashuParts.parse(text) != nil {
+                    guard let token = cashuParts.add(text) else { return }
+                    message = StoredMessage(
+                        id: chat.messageID,
+                        text: token,
+                        kind: "text",
+                        asset: nil,
+                        outgoing: false,
+                        status: DeliveryStatus.delivered.rawValue,
+                        sentAt: chat.sentAt
+                    )
+                } else {
+                    message = StoredMessage(
+                        id: chat.messageID,
+                        text: text,
+                        kind: "text",
+                        asset: nil,
+                        outgoing: false,
+                        status: DeliveryStatus.delivered.rawValue,
+                        sentAt: chat.sentAt
+                    )
+                }
             case .payment(let asset, let note, let signedPayload):
                 message = StoredMessage(
                     id: chat.messageID,
@@ -302,9 +399,16 @@ final class AppModel: ObservableObject {
                     members.append(GroupMember(id: selfPeerHex, name: store.nickname))
                 }
                 store.openGroup(id: id, title: groupTitle, members: members)
+                let body: String
+                if CashuParts.parse(text) != nil {
+                    guard let token = cashuParts.add(text) else { return }
+                    body = token
+                } else {
+                    body = text
+                }
                 let message = StoredMessage(
                     id: chat.messageID,
-                    text: text,
+                    text: body,
                     kind: "group",
                     asset: nil,
                     outgoing: false,
@@ -313,7 +417,7 @@ final class AppModel: ObservableObject {
                     sender: sender.isEmpty ? shortName(peerHex) : sender
                 )
                 store.appendIncoming(peerHex: id, title: groupTitle, message: message)
-                notify(title: groupTitle, body: "\(message.sender ?? sender): \(text)", id: message.id, peerHex: id)
+                notify(title: groupTitle, body: "\(message.sender ?? sender): \(message.text)", id: message.id, peerHex: id)
                 return
             }
             store.appendIncoming(peerHex: peerHex, title: title, message: message)
@@ -356,13 +460,13 @@ final class AppModel: ObservableObject {
         IdentityStore.loadOrCreate(nickname: store.nickname).peerID.peerHex
     }
 
-    private func fanOut(_ text: String, visibleID: String, thread: StoredThread) {
+    private func fanOut(_ text: String, visibleID: String, thread: StoredThread, part: Int = 0) {
         let ids = thread.members.compactMap { Hex.decode($0.id) }
         let names = thread.members.map(\.name)
         guard ids.count == thread.members.count else { return }
         for member in thread.members where member.id != selfPeerHex && !store.isBlocked(member.id) {
             guard let peerID = Hex.decode(member.id) else { continue }
-            let copy = "\(visibleID)|\(member.id)"
+            let copy = "\(visibleID)|\(member.id)|\(part)"
             copyOwner[copy] = visibleID
             copyState[copy] = .waiting
             mesh?.sendGroupNote(

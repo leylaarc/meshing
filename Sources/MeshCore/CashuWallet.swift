@@ -227,6 +227,7 @@ public enum CashuCodec {
 public enum PocketWalletError: Error, Equatable, LocalizedError {
     case invalidToken
     case insufficient(available: Int, requested: Int)
+    case needsInternet
     case noExactProofs(available: Int, requested: Int)
     case tokenTooLong(bytes: Int, limit: Int)
 
@@ -236,6 +237,8 @@ public enum PocketWalletError: Error, Equatable, LocalizedError {
             "That Cashu token does not decode."
         case .insufficient(let available, let requested):
             "This phone holds \(available) sats. \(requested) is more than that."
+        case .needsInternet:
+            "This phone needs internet to make change at the mint."
         case .noExactProofs(let available, let requested):
             "No notes add up to \(requested) sats. This phone holds \(available) sats."
         case .tokenTooLong(let bytes, let limit):
@@ -398,6 +401,48 @@ public struct PocketWallet: Codable, Equatable {
         }
     }
 
+    public struct Cover: Equatable {
+        public var mintURL: String
+        public var proofs: [CashuProof]
+    }
+
+    /// Unspent notes at one mint whose sum is at least `amount`.
+    public func cover(amount: Int, unit: String = "sat") -> Cover? {
+        guard amount > 0 else { return nil }
+        var best: Cover?
+        var bestSum = Int.max
+        var bestCount = Int.max
+        let mints = Set(proofs.filter { $0.state == .unspent && $0.unit == unit }.map(\.mintURL))
+        for mint in mints {
+            let held = proofs.filter { $0.state == .unspent && $0.unit == unit && $0.mintURL == mint }
+            guard let picked = Self.coverSubset(held.map(\.proof), target: amount) else { continue }
+            let sum = picked.reduce(0) { $0 + $1.amount }
+            if sum < bestSum || (sum == bestSum && picked.count < bestCount) {
+                best = Cover(mintURL: mint, proofs: picked)
+                bestSum = sum
+                bestCount = picked.count
+            }
+        }
+        return best
+    }
+
+    /// Replaces unspent notes with the mint's change. Spent ids stay out of settled.
+    public mutating func replaceUnspent(mintURL: String, unit: String, spent: [CashuProof], received: [CashuProof]) throws {
+        let mint = CashuCodec.canonicalMint(mintURL)
+        let spentAmount = spent.reduce(0) { $0 + $1.amount }
+        let receivedAmount = received.reduce(0) { $0 + $1.amount }
+        guard spentAmount > 0, spentAmount == receivedAmount else { throw PocketWalletError.invalidToken }
+        let spentIDs = Set(spent.map { Self.key(mint: mint, proof: $0) })
+        let matching = proofs.filter { spentIDs.contains($0.id) && $0.state == .unspent && $0.mintURL == mint && $0.unit == unit }
+        guard matching.count == spentIDs.count else { throw PocketWalletError.invalidToken }
+        proofs.removeAll { spentIDs.contains($0.id) }
+        for proof in received {
+            let id = Self.key(mint: mint, proof: proof)
+            guard !proofs.contains(where: { $0.id == id }) else { continue }
+            proofs.append(Held(id: id, mintURL: mint, unit: unit, proof: proof, state: .unspent))
+        }
+    }
+
     /// Builds a compact token for an exact subset of unspent proofs and marks those proofs sent.
     public mutating func send(amount: Int, unit: String = "sat", memo: String? = nil, maxUTF8Bytes: Int) throws -> String {
         guard amount > 0 else { throw PocketWalletError.insufficient(available: spendable(unit: unit), requested: amount) }
@@ -443,6 +488,21 @@ public struct PocketWallet: Codable, Equatable {
 
     static func key(mint: String, proof: CashuProof) -> String {
         "\(mint)|\(proof.id)|\(proof.secret)"
+    }
+
+    static func coverSubset(_ proofs: [CashuProof], target: Int) -> [CashuProof]? {
+        guard target > 0, proofs.reduce(0, { $0 + $1.amount }) >= target else { return nil }
+        if let one = proofs.filter({ $0.amount >= target }).min(by: { $0.amount < $1.amount }) {
+            return [one]
+        }
+        var picked: [CashuProof] = []
+        var sum = 0
+        for proof in proofs.sorted(by: { $0.amount < $1.amount }) {
+            picked.append(proof)
+            sum += proof.amount
+            if sum >= target { return picked }
+        }
+        return nil
     }
 
     /// Fewest proofs whose amounts add up to `target`.

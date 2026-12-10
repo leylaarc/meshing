@@ -57,13 +57,31 @@ public enum MintQuoteState: Equatable {
 
 enum CashuBlind {
     static func outputs(amount: Int, keyset: MintKeyset) -> [BlindedOutput]? {
-        guard let parts = split(amount, denominations: Array(keyset.amounts.keys)) else { return nil }
+        outputs(amounts: split(amount, denominations: Array(keyset.amounts.keys)), keyset: keyset)
+    }
+
+    static func outputs(amounts: [Int]?, keyset: MintKeyset) -> [BlindedOutput]? {
+        guard let amounts, !amounts.isEmpty else { return nil }
         var blinded: [BlindedOutput] = []
-        for value in parts {
-            guard let point = blind(keysetID: keyset.id, amount: value) else { return nil }
+        for value in amounts {
+            guard keyset.amounts[value] != nil, let point = blind(keysetID: keyset.id, amount: value) else { return nil }
             blinded.append(point)
         }
         return blinded
+    }
+
+    /// Splits `send` and `change` apart so the send amount stays an exact set of notes.
+    static func sendSplit(amount: Int, change: Int, denominations: [Int]) -> [Int]? {
+        var parts: [Int] = []
+        if amount > 0 {
+            guard let send = split(amount, denominations: denominations) else { return nil }
+            parts.append(contentsOf: send)
+        }
+        if change > 0 {
+            guard let rest = split(change, denominations: denominations) else { return nil }
+            parts.append(contentsOf: rest)
+        }
+        return parts.isEmpty ? nil : parts
     }
 
     static func unblind(_ outputs: [BlindedOutput], signatures: [[String: Any]], keyset: MintKeyset) -> [CashuProof]? {
@@ -140,11 +158,41 @@ enum CashuBlind {
 }
 
 public enum CashuMint {
-    public static func swap(mintURL: String, unit: String, inputs: [CashuProof], session: URLSession = .shared) async throws -> [CashuProof] {
+    /// Used when Add sats has no other mint address.
+    public static let defaultMintURL = "https://mint.minibits.cash/Bitcoin"
+
+    public static func resolvedMintURL(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return CashuCodec.canonicalMint(trimmed.isEmpty ? defaultMintURL : trimmed)
+    }
+
+    public static func swap(
+        mintURL: String,
+        unit: String,
+        inputs: [CashuProof],
+        sendAmount: Int? = nil,
+        session: URLSession = .shared
+    ) async throws -> [CashuProof] {
         let mint = CashuCodec.canonicalMint(mintURL)
         let keyset = try await activeKeyset(mintURL: mint, unit: unit, session: session)
-        guard let outputs = CashuBlind.outputs(amount: inputs.reduce(0) { $0 + $1.amount }, keyset: keyset) else {
-            throw CashuMintError.invalidResponse
+        let total = inputs.reduce(0) { $0 + $1.amount }
+        let outputs: [BlindedOutput]
+        if let sendAmount {
+            guard sendAmount > 0, sendAmount <= total,
+                  let amounts = CashuBlind.sendSplit(
+                    amount: sendAmount,
+                    change: total - sendAmount,
+                    denominations: Array(keyset.amounts.keys)
+                  ),
+                  let blinded = CashuBlind.outputs(amounts: amounts, keyset: keyset) else {
+                throw CashuMintError.invalidResponse
+            }
+            outputs = blinded
+        } else {
+            guard let blinded = CashuBlind.outputs(amount: total, keyset: keyset) else {
+                throw CashuMintError.invalidResponse
+            }
+            outputs = blinded
         }
         let body: [String: Any] = [
             "inputs": inputs.map { proof -> [String: Any] in

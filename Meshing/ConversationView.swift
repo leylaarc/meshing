@@ -125,12 +125,10 @@ struct ConversationView: View {
         }
         .sheet(isPresented: $showingPay) {
             PaySheet(model: model) { amount, memo in
-                do {
-                    try model.sendCashu(amount: amount, memo: memo, to: peerHex)
-                    showingPay = false
-                } catch {
-                    return error.localizedDescription
+                if let error = await model.sendCashu(amount: amount, memo: memo, to: peerHex) {
+                    return error
                 }
+                showingPay = false
                 return nil
             }
             .presentationDetents([.medium, .large])
@@ -484,14 +482,15 @@ private struct SignedPaymentSheet: View {
 
 private struct PaySheet: View {
     @ObservedObject var model: AppModel
-    var onSend: (Int, String) -> String?
-    @AppStorage("meshing.mintURL") private var mintURL = ""
+    var onSend: (Int, String) async -> String?
+    @AppStorage("meshing.mintURL") private var mintURL = CashuMint.defaultMintURL
     @State private var amount = ""
     @State private var memo = ""
     @State private var addAmount = ""
     @State private var error: String?
     @State private var addError: String?
     @State private var adding = false
+    @State private var sending = false
 
     var body: some View {
         ScrollView {
@@ -499,7 +498,7 @@ private struct PaySheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Send Cashu")
                         .font(.headline)
-                    Text("This phone holds \(model.wallet.spendable()) sats. A send uses notes that add up exactly.")
+                    Text("This phone holds \(model.wallet.spendable()) sats. If the notes do not add up, this phone asks the mint for change.")
                         .font(.subheadline)
                         .foregroundStyle(MeshingTheme.muted)
                 }
@@ -522,9 +521,14 @@ private struct PaySheet: View {
                         error = "Enter an amount in sats."
                         return
                     }
-                    error = onSend(value, memo)
+                    sending = true
+                    error = nil
+                    Task {
+                        error = await onSend(value, memo)
+                        sending = false
+                    }
                 } label: {
-                    Text("Send")
+                    Text(sending ? "Sending" : "Send")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -532,13 +536,14 @@ private struct PaySheet: View {
                         .foregroundStyle(MeshingTheme.outgoingText)
                 }
                 .buttonStyle(.plain)
+                .disabled(sending)
 
                 Divider().overlay(MeshingTheme.line)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Add sats")
                         .font(.headline)
-                    Text("Ask a mint for a Lightning invoice. When it is paid, the notes land on this phone.")
+                    Text("Ask the mint for a Lightning invoice. Minibits is filled in. Change the address to use another mint. When the invoice is paid, the notes land on this phone.")
                         .font(.subheadline)
                         .foregroundStyle(MeshingTheme.muted)
                 }
