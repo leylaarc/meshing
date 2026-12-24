@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <title>How it works — Meshing</title>
+  <meta name="description" content="How Meshing carries a sealed note from one iPhone to another when there is no Wi-Fi and no mobile service.">
+  <meta property="og:title" content="How it works — Meshing">
+  <meta property="og:description" content="A sealed note, passed from phone to phone, with no account and no server.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="/logo.png" type="image/png">
+  <link rel="apple-touch-icon" href="/logo.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="site">
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="bar">
+    <div class="bar-inner">
+      <a class="brand" href="/">
+        <img src="/logo.png" width="22" height="22" alt="">
+        Meshing
+      </a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Menu">
+        <span class="nav-toggle-bars" aria-hidden="true"></span>
+      </button>
+      <nav class="nav" id="site-nav">
+        <a href="/how/" aria-current="page">How it works</a>
+        <a href="/nodes/">Nodes</a>
+        <a href="/community/">Community</a>
+        <a href="/support/">Support</a>
+        <a class="nav-app" href="https://apps.apple.com/us/app/meshing/id6842364718">App Store</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="content">
+    <section class="page-hero shell">
+      <p class="eyebrow"><span class="pip" aria-hidden="true"></span>The iPhone app</p>
+      <h1>How a note gets there.</h1>
+      <p class="lede">Meshing carries a short note from one phone to another over Bluetooth. Wi-Fi and mobile data can both be off. A phone in between can pass the note along. It cannot read the words.</p>
+    </section>
+
+    <section class="works shell" id="how">
+      <div class="works-copy">
+        <h2>From this phone to theirs.</h2>
+        <div class="stories" id="stories">
+          <button type="button" class="story is-on" data-i="0" aria-current="true">
+            <strong>Made on the phone</strong>
+            <span class="detail">You pick a name. Meshing creates the keys here and keeps them in the iPhone keychain. There is no sign-in.</span>
+          </button>
+          <button type="button" class="story" data-i="1">
+            <strong>Sealed to one person</strong>
+            <span class="detail">The note is encrypted to their key. A phone that only forwards it cannot open the words.</span>
+          </button>
+          <button type="button" class="story" data-i="2">
+            <strong>A sentence at a time</strong>
+            <span class="detail">One message is about a sentence. A longer note leaves as several and shows up in the same chat.</span>
+          </button>
+          <button type="button" class="story" data-i="3">
+            <strong>Kept on the phone</strong>
+            <span class="detail">The chat stays on this phone. Keep it, or let it clear after a day, a week, or when you leave Meshing.</span>
+          </button>
+          <button type="button" class="story" data-i="4">
+            <strong>Payments</strong>
+            <span class="detail">Add one on this phone, send it to someone nearby, or cash it out. Sending goes from phone to phone.</span>
+          </button>
+        </div>
+      </div>
+      <div class="mesh-wrap">
+        <svg id="mesh" viewBox="0 0 880 460" aria-hidden="false"></svg>
+      </div>
+    </section>
+
+    <section class="band shell">
+      <div class="split">
+        <div>
+          <h2>What the mesh can do.</h2>
+          <p class="lede">A message can travel up to seven hops. A locked phone can still reach people it has already found. Finding someone new needs one phone open.</p>
+          <ul class="plain-list">
+            <li><strong>Same mesh as BitChat.</strong> A private note can be sent to someone using BitChat, and a BitChat phone can pass a Meshing note along.</li>
+            <li><strong>When you are apart.</strong> After two phones have met, a private note that Bluetooth did not take can go out over the internet, still sealed, once this phone has a connection.</li>
+            <li><strong>Groups.</strong> A group note is sealed once for each member. A person who is not in the group does not get a copy.</li>
+          </ul>
+        </div>
+        <div>
+          <h2>What it does not do.</h2>
+          <p class="lede">Meshing is a way to write when the usual path is gone. It is not a replacement for the phone network, and it is not an emergency service.</p>
+          <ul class="plain-list">
+            <li><strong>No location.</strong> Meshing does not use your location, your contacts, or your photos.</li>
+            <li><strong>A name is a label.</strong> Anyone nearby can choose any name. Compare keys in person when the note is sensitive.</li>
+            <li><strong>Force-quitting stops it.</strong> Meshing has to be running, or recently running, for the phone to take part in the mesh.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="close shell">
+      <div>
+        <h2>Get the iPhone app.</h2>
+        <p>No account. The keys are made on the phone and stay there.</p>
+      </div>
+      <a class="btn" href="https://apps.apple.com/us/app/meshing/id6842364718">App Store</a>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="shell foot-inner">
+      <div class="foot-brand">
+        <strong>Meshing</strong>
+        <span>Messages with no signal.</span>
+        <span>Ley Labs LLC</span>
+      </div>
+      <nav>
+        <a href="/how/">How it works</a>
+        <a href="/nodes/">Nodes</a>
+        <a href="/community/">Community</a>
+        <a href="/support/">Support</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="mailto:support@meshing.io">support@meshing.io</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="/site.js"></script>
+  <script src="/mesh.js"></script>
+</body>
+</html>

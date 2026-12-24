@@ -6,6 +6,7 @@ public enum IdentityStore {
     private static let service = "meshing.identity"
     private static let noiseAccount = "noise"
     private static let signingAccount = "signing"
+    private static let nostrAccount = "nostr"
 
     public static func loadOrCreate(nickname: String) -> DeviceIdentity {
         if let noise = read(noiseAccount),
@@ -20,6 +21,25 @@ public enum IdentityStore {
         save(created.noisePrivate.rawRepresentation, account: noiseAccount)
         save(created.signingPrivate.rawRepresentation, account: signingAccount)
         return created
+    }
+
+    static func nostrSecret() -> Data? {
+        read(nostrAccount)
+    }
+
+    static func saveNostrSecret(_ data: Data) {
+        save(data, account: nostrAccount)
+    }
+
+    public static func erase() {
+        for account in [noiseAccount, signingAccount, nostrAccount] {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: account
+            ]
+            SecItemDelete(query as CFDictionary)
+        }
     }
 
     private static func save(_ data: Data, account: String) {

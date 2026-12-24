@@ -100,7 +100,7 @@ enum Secp256k1 {
         }
 
         func inverse() -> Field {
-            pow(Scalar.sub(Field.prime.n, Scalar(limbs: (2, 0, 0, 0))).value)
+            Field(n: Scalar.modularInverse(n, modulo: Field.prime.n))
         }
 
         func square() -> Field { self * self }
@@ -218,7 +218,7 @@ enum Secp256k1 {
     }
 }
 
-private extension Secp256k1.Scalar {
+extension Secp256k1.Scalar {
     static func add(_ lhs: Secp256k1.Scalar, _ rhs: Secp256k1.Scalar) -> (Secp256k1.Scalar, UInt64) {
         var carry: UInt64 = 0
         func step(_ a: UInt64, _ b: UInt64) -> UInt64 {
@@ -353,6 +353,58 @@ private extension Secp256k1.Scalar {
             extra = add(extra, Secp256k1.Scalar(limbs: (0, extraCarry, 0, 0))).0
         }
         return (low, extra)
+    }
+
+    /// Inverse modulo an odd modulus. Point addition needs this once per add, so Fermat exponentiation is too slow on a phone.
+    static func modularInverse(_ value: Secp256k1.Scalar, modulo: Secp256k1.Scalar) -> Secp256k1.Scalar {
+        if value.isZero || modulo.isZero { return .zero }
+        var a = value
+        var b = modulo
+        var x = Secp256k1.Scalar.one
+        var y = Secp256k1.Scalar.zero
+        while !a.isZero {
+            if b.isZero { return .zero }
+            while a.limbs.0 & 1 == 0 {
+                a = a.shiftRightOne()
+                x = shiftRightMod(x, modulo)
+            }
+            while b.limbs.0 & 1 == 0 {
+                b = b.shiftRightOne()
+                y = shiftRightMod(y, modulo)
+            }
+            if !(a < b) {
+                a = sub(a, b).value
+                x = subMod(x, y, modulo)
+            } else {
+                b = sub(b, a).value
+                y = subMod(y, x, modulo)
+            }
+        }
+        return y
+    }
+
+    private static func shiftRightMod(_ value: Secp256k1.Scalar, _ modulo: Secp256k1.Scalar) -> Secp256k1.Scalar {
+        if value.limbs.0 & 1 == 0 {
+            return value.shiftRightOne()
+        }
+        let (sum, carry) = add(value, modulo)
+        let top = carry & 1
+        return Secp256k1.Scalar(limbs: (
+            (sum.limbs.0 >> 1) | (sum.limbs.1 << 63),
+            (sum.limbs.1 >> 1) | (sum.limbs.2 << 63),
+            (sum.limbs.2 >> 1) | (sum.limbs.3 << 63),
+            (sum.limbs.3 >> 1) | (top << 63)
+        ))
+    }
+
+    private static func subMod(
+        _ lhs: Secp256k1.Scalar,
+        _ rhs: Secp256k1.Scalar,
+        _ modulo: Secp256k1.Scalar
+    ) -> Secp256k1.Scalar {
+        let (value, borrow) = sub(lhs, rhs)
+        if borrow == 0 { return value }
+        return add(value, modulo).0
     }
 
     func shiftRightOne() -> Secp256k1.Scalar {

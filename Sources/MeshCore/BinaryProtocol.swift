@@ -10,6 +10,8 @@ import Foundation
 enum WireType {
     static let announce: UInt8 = 0x01
     static let leave: UInt8 = 0x03
+    /// Store-and-forward envelope. A Bitle node keeps one of these when it is addressed to that node.
+    static let courier: UInt8 = 0x04
     static let noiseHandshake: UInt8 = 0x10
     static let noiseEncrypted: UInt8 = 0x11
     static let fragment: UInt8 = 0x20
@@ -70,7 +72,10 @@ enum BinaryProtocol {
         static let isRSR: UInt8 = 0x10
     }
 
-    static let blockSizes = [256, 512, 768, 1024, 1280, 1536, 1792, 2048]
+    /// BitChat `MessagePadding` blocks. The signed bytes pick the smallest block that
+    /// fits the packet plus 16 bytes of overhead. A pad longer than 255 is left off,
+    /// which is what a Bitle node rebuilds when it checks an announce or a courier deposit.
+    static let blockSizes = [256, 512, 1024, 2048]
 
     static func encode(_ packet: MeshPacket, padding: Bool) -> Data? {
         guard packet.version == 1 || packet.version == 2 else { return nil }
@@ -134,7 +139,7 @@ enum BinaryProtocol {
     }
 
     static func optimalBlockSize(for size: Int) -> Int {
-        for block in blockSizes where size <= block {
+        for block in blockSizes where size + 16 <= block {
             return block
         }
         return size

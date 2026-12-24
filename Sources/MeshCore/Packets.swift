@@ -43,6 +43,10 @@ struct Announcement: Equatable {
     var nickname: String
     var noisePublicKey: Data
     var signingPublicKey: Data
+    /// x-only secp256k1 key. Older announcements omit it. BitChat skips unknown TLV tags.
+    var nostrPublicKey: Data? = nil
+    /// TLV `0xB1` bit 0. Bitle sets this on a site node.
+    var isRelay: Bool = false
 
     func encode() -> Data? {
         guard let nicknameData = nickname.data(using: .utf8),
@@ -53,6 +57,12 @@ struct Announcement: Equatable {
         writer.append(0x01, nicknameData)
         writer.append(0x02, noisePublicKey)
         writer.append(0x03, signingPublicKey)
+        if let nostrPublicKey, nostrPublicKey.count == 32 {
+            writer.append(0x04, nostrPublicKey)
+        }
+        if isRelay {
+            writer.append(0xB1, Data([0x01]))
+        }
         return writer.data
     }
 
@@ -61,13 +71,21 @@ struct Announcement: Equatable {
         var nickname: String?
         var noise: Data?
         var signing: Data?
+        var nostr: Data?
+        var isRelay = false
         while true {
             switch reader.next() {
             case .end:
                 guard let nickname, let noise, let signing, noise.count == 32, signing.count == 32 else {
                     return nil
                 }
-                return Announcement(nickname: nickname, noisePublicKey: noise, signingPublicKey: signing)
+                return Announcement(
+                    nickname: nickname,
+                    noisePublicKey: noise,
+                    signingPublicKey: signing,
+                    nostrPublicKey: nostr?.count == 32 ? nostr : nil,
+                    isRelay: isRelay
+                )
             case .malformed:
                 return nil
             case .entry(let tag, let value):
@@ -75,6 +93,8 @@ struct Announcement: Equatable {
                 case 0x01: nickname = String(data: value, encoding: .utf8)
                 case 0x02: noise = value
                 case 0x03: signing = value
+                case 0x04: nostr = value
+                case 0xB1: isRelay = value.first.map { $0 & 0x01 != 0 } ?? false
                 default: break
                 }
             }

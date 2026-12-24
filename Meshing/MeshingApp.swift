@@ -23,6 +23,18 @@ struct MeshingApp: App {
             .onChange(of: scenePhase) { _, phase in
                 model.setScenePhase(phase)
             }
+            .onOpenURL { model.openKeyLink($0) }
+            .alert(
+                "Compare keys",
+                isPresented: Binding(
+                    get: { model.keyCheck != nil },
+                    set: { if !$0 { model.keyCheck = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) { model.keyCheck = nil }
+            } message: {
+                Text(model.keyCheck ?? "")
+            }
         }
     }
 }

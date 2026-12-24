@@ -1,7 +1,8 @@
 import Foundation
 
 /// Cashu tokens and Lightning links carried as ordinary chat text, the way BitChat does.
-/// The mesh still sends them with `sendText`. A token has to stay inside one 255-byte message.
+/// The mesh still sends them with `sendText`. A token that fits in 255 bytes is one message.
+/// A longer one travels as several `mshc` parts.
 public enum PaymentLinks {
     public struct Link: Equatable, Identifiable {
         public enum Kind: Equatable {
@@ -250,30 +251,36 @@ public enum CashuParts {
 
     public static func maxTokenBytes(limit: Int = 255) -> Int {
         let payload = limit - headerBytes
-        guard payload > 0 else { return 0 }
-        return maxParts * payload
+        // A part can give back up to 3 bytes so the cut stays on a character.
+        guard payload > 3 else { return 0 }
+        return maxParts * (payload - 3)
     }
 
     /// Messages to put on the mesh. One ordinary token, or numbered parts.
     public static func wire(_ token: String, limit: Int = 255) -> [String]? {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, limit > 0 else { return nil }
+        guard !trimmed.isEmpty, limit > headerBytes else { return nil }
         if trimmed.utf8.count <= limit { return [trimmed] }
         let payload = limit - headerBytes
-        guard payload > 0 else { return nil }
+        guard payload > 3 else { return nil }
         let bytes = Array(trimmed.utf8)
-        let count = (bytes.count + payload - 1) / payload
-        guard count <= maxParts, count >= 2 else { return nil }
-        let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
-        var parts: [String] = []
-        for index in 0..<count {
-            let start = index * payload
-            let end = min(start + payload, bytes.count)
-            guard let body = String(bytes: bytes[start..<end], encoding: .utf8) else { return nil }
-            parts.append(marker + id + hex2(count) + hex2(index) + body)
-            guard parts[index].utf8.count <= limit else { return nil }
+        var bodies: [String] = []
+        var offset = 0
+        while offset < bytes.count {
+            var end = min(offset + payload, bytes.count)
+            if end < bytes.count {
+                while end > offset && isContinuation(bytes[end]) { end -= 1 }
+            }
+            guard end > offset, let body = String(bytes: bytes[offset..<end], encoding: .utf8) else { return nil }
+            bodies.append(body)
+            offset = end
+            if bodies.count > maxParts { return nil }
         }
-        return parts
+        guard bodies.count >= 2 else { return nil }
+        let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+        return bodies.enumerated().map { index, body in
+            marker + id + hex2(bodies.count) + hex2(index) + body
+        }
     }
 
     public static func parse(_ text: String) -> (id: String, count: Int, index: Int, body: String)? {
@@ -311,6 +318,11 @@ public enum CashuParts {
 
     private static func hex2(_ value: Int) -> String {
         String(format: "%02x", value)
+    }
+
+    /// True when this byte continues a character that started earlier.
+    private static func isContinuation(_ byte: UInt8) -> Bool {
+        byte & 0xC0 == 0x80
     }
 }
 

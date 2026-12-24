@@ -1,0 +1,5 @@
+The file Frameworks/arti.xcframework is a build of Arti, the Tor Project's
+Tor implementation in Rust (MIT or Apache-2.0). It was taken from
+permissionlesstech/bitchat at commit b3f5a6ae040b3e01221ddc691b9d71f4e6f58dbd,
+path localPackages/Arti/Frameworks/arti.xcframework. Meshing uses it only so
+Cashu mint requests can go through Tor and fail closed when Tor is not ready.

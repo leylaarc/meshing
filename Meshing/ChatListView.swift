@@ -5,8 +5,7 @@ struct ChatListView: View {
     @ObservedObject var model: AppModel
     @State private var showingNearby = false
     @State private var showingGroup = false
-    @State private var showingGuide = false
-    @State private var showingName = false
+    @State private var showingSettings = false
     @State private var pending: StoredThread?
     @State private var confirmingDelete = false
     @State private var confirmingBlock = false
@@ -15,6 +14,9 @@ struct ChatListView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
                 header
+                if model.siteLink.nodeName != nil {
+                    siteStatus
+                }
                 if model.store.visibleThreads.isEmpty && model.store.archivedThreads.isEmpty {
                     empty
                 } else {
@@ -48,15 +50,8 @@ struct ChatListView: View {
                 }
                 .presentationBackground(MeshingTheme.background)
             }
-            .sheet(isPresented: $showingGuide) {
-                OnboardingView(model: model, review: true) {
-                    showingGuide = false
-                }
-                .presentationBackground(MeshingTheme.background)
-            }
-            .sheet(isPresented: $showingName) {
-                NameTagSheet(model: model)
-                    .presentationDetents([.medium])
+            .sheet(isPresented: $showingSettings) {
+                SettingsView(model: model)
                     .presentationBackground(MeshingTheme.background)
             }
             .confirmationDialog("Delete this chat?", isPresented: $confirmingDelete, titleVisibility: .visible) {
@@ -91,11 +86,8 @@ struct ChatListView: View {
             .layoutPriority(0)
             Spacer(minLength: 8)
             HStack(spacing: 2) {
-                headerButton(symbol: "info.circle", label: "How it works") {
-                    showingGuide = true
-                }
-                headerButton(symbol: "person.crop.circle", label: "Your name") {
-                    showingName = true
+                headerButton(symbol: "gearshape", label: "Settings") {
+                    showingSettings = true
                 }
                 headerButton(symbol: "person.3", label: "New group") {
                     showingGroup = true
@@ -119,6 +111,21 @@ struct ChatListView: View {
         .padding(.horizontal, MeshingTheme.screenInset)
         .padding(.top, 8)
         .padding(.bottom, 4)
+    }
+
+    private var siteStatus: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(model.siteLine)
+            if let handoff = model.siteLink.handoff {
+                Text(handoff)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(MeshingTheme.muted)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, MeshingTheme.screenInset)
+        .padding(.bottom, 8)
+        .accessibilityElement(children: .combine)
     }
 
     private func headerButton(symbol: String, label: String, action: @escaping () -> Void) -> some View {
@@ -173,6 +180,9 @@ struct ChatListView: View {
                                 .font(.body.weight(.semibold))
                                 .foregroundStyle(MeshingTheme.text)
                             Spacer(minLength: 8)
+                            if model.store.archivedUnread > 0 {
+                                UnreadBadge(count: model.store.archivedUnread)
+                            }
                             Text("\(model.store.archivedThreads.count)")
                                 .font(.body)
                                 .foregroundStyle(MeshingTheme.muted)
@@ -261,45 +271,57 @@ struct ChatListView: View {
     }
 
     private func row(_ thread: StoredThread) -> some View {
-            HStack(spacing: 14) {
+        ThreadRow(thread: thread, preview: messagePreview(thread.lastMessage))
+    }
+}
+
+private struct ThreadRow: View {
+    let thread: StoredThread
+    let preview: String
+
+    var body: some View {
+        HStack(spacing: 14) {
             Avatar(title: thread.title, size: MeshingTheme.avatar)
             VStack(alignment: .leading, spacing: 3) {
                 Text(thread.title)
-                    .font(.body.weight(.semibold))
+                    .font(.body.weight(thread.unread > 0 ? .bold : .semibold))
                     .foregroundStyle(MeshingTheme.text)
-                Text(preview(thread.lastMessage))
-                    .font(.subheadline)
-                    .foregroundStyle(MeshingTheme.muted)
+                Text(preview)
+                    .font(.subheadline.weight(thread.unread > 0 ? .semibold : .regular))
+                    .foregroundStyle(thread.unread > 0 ? MeshingTheme.text : MeshingTheme.muted)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 4) {
                 if let last = thread.lastMessage {
                     Text(last.sentAt, format: .dateTime.hour().minute())
-                        .font(.caption)
-                        .foregroundStyle(MeshingTheme.muted)
+                        .font(.caption.weight(thread.unread > 0 ? .semibold : .regular))
+                        .foregroundStyle(thread.unread > 0 ? MeshingTheme.text : MeshingTheme.muted)
                 }
-                if thread.retentionRule != .keep {
-                    Image(systemName: "timer")
-                        .font(.caption)
-                        .foregroundStyle(MeshingTheme.accent)
-                        .accessibilityLabel(thread.retentionRule.title)
+                if thread.retentionRule != .keep || thread.unread > 0 {
+                    HStack(spacing: 6) {
+                        if thread.retentionRule != .keep {
+                            Image(systemName: "timer")
+                                .font(.caption)
+                                .foregroundStyle(MeshingTheme.accent)
+                                .accessibilityLabel(thread.retentionRule.title)
+                        }
+                        if thread.unread > 0 {
+                            UnreadBadge(count: thread.unread)
+                        }
+                    }
                 }
             }
         }
-                        .padding(.vertical, 14)
+        .padding(.vertical, 14)
         .contentShape(Rectangle())
-    }
-
-    private func preview(_ message: StoredMessage?) -> String {
-        messagePreview(message)
     }
 }
 
 private func messagePreview(_ message: StoredMessage?) -> String {
     guard let message else { return "Say hello" }
     if message.kind == "payment" {
-        return message.submitted ? "Payment handed off" : "Payment on the way"
+        return "Signed payment"
     }
     if let title = PaymentLinks.listTitle(for: message.text) { return title }
     if let sender = message.sender, !message.outgoing { return "\(sender): \(message.text)" }
@@ -319,19 +341,7 @@ private struct ArchivedChatsView: View {
                     NavigationLink {
                         ConversationView(model: model, peerHex: thread.id)
                     } label: {
-                        HStack(spacing: 14) {
-                            Avatar(title: thread.title, size: MeshingTheme.avatar)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(thread.title)
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(MeshingTheme.text)
-                                Text(messagePreview(thread.lastMessage))
-                                    .font(.caption)
-                                    .foregroundStyle(MeshingTheme.muted)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .padding(.vertical, 14)
+                        ThreadRow(thread: thread, preview: messagePreview(thread.lastMessage))
                     }
                     .listRowBackground(MeshingTheme.background)
                     .listRowSeparatorTint(MeshingTheme.line)

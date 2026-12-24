@@ -40,6 +40,35 @@ public final class BluetoothMesh: NSObject {
         }
     }
 
+    /// Drops the radio so a wiped phone stops announcing the old keys.
+    public func stop() {
+        queue.sync {
+            announceTimer?.cancel()
+            announceTimer = nil
+            started = false
+            if let central, central.state == .poweredOn {
+                central.stopScan()
+                for peripheral in peripherals.values {
+                    central.cancelPeripheralConnection(peripheral)
+                }
+            }
+            if let peripheralManager, peripheralManager.state == .poweredOn {
+                peripheralManager.stopAdvertising()
+                peripheralManager.removeAllServices()
+            }
+            onEvent = nil
+            central?.delegate = nil
+            peripheralManager?.delegate = nil
+            central = nil
+            peripheralManager = nil
+            peripherals.removeAll()
+            subscribed.removeAll()
+            readyPeripherals.removeAll()
+            linkCharacteristics.removeAll()
+            outgoing.removeAll()
+        }
+    }
+
     public func start() {
         queue.async { [weak self] in
             guard let self, !self.started else { return }
@@ -66,9 +95,10 @@ public final class BluetoothMesh: NSObject {
         }
     }
 
-    public func sendText(_ text: String, to peerID: Data, messageID: String) {
-        queue.async { [weak self] in
-            self?.engine.sendText(text, to: peerID, messageID: messageID)
+    @discardableResult
+    public func sendText(_ text: String, to peerID: Data, messageID: String) -> DeliveryStatus {
+        queue.sync {
+            engine.sendText(text, to: peerID, messageID: messageID)
         }
     }
 
@@ -96,6 +126,7 @@ public final class BluetoothMesh: NSObject {
         }
     }
 
+    @discardableResult
     public func sendGroupNote(
         messageID: String,
         groupID: String,
@@ -105,9 +136,9 @@ public final class BluetoothMesh: NSObject {
         memberIDs: [Data],
         memberNames: [String],
         to peerID: Data
-    ) {
-        queue.async { [weak self] in
-            self?.engine.sendGroupNote(
+    ) -> DeliveryStatus {
+        queue.sync {
+            engine.sendGroupNote(
                 messageID: messageID,
                 groupID: groupID,
                 title: title,
@@ -224,7 +255,8 @@ public final class BluetoothMesh: NSObject {
         }
         let count = readyPeripherals.count + subscribed.count
         engine.setNeighborCount(count)
-        let powered = central.state == .poweredOn
+        let powered = central?.state == .poweredOn
+        engine.noteLink(radioOn: powered, linkCount: count)
         DispatchQueue.main.async { [weak self] in
             self?.onEvent?(.radio(powered))
         }

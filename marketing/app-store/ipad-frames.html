@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Meshing iPad</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 2064px;
+    height: 2752px;
+    overflow: hidden;
+    background: #000;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: #fff;
+  }
+  .frame {
+    position: relative;
+    width: 2064px;
+    height: 2752px;
+    overflow: hidden;
+    background:
+      radial-gradient(70% 42% at 50% 74%, rgba(158, 209, 255, 0.20), transparent 64%),
+      radial-gradient(32% 22% at 12% 10%, rgba(158, 209, 255, 0.12), transparent 70%),
+      radial-gradient(28% 20% at 90% 16%, rgba(158, 209, 255, 0.08), transparent 70%),
+      #000;
+  }
+  .grain {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.22;
+    mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='0.55'/></svg>");
+  }
+  .mesh {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .corners {
+    position: absolute;
+    inset: 56px;
+    pointer-events: none;
+    fill: none;
+    stroke: #9ed1ff;
+    stroke-width: 2;
+    opacity: 0.45;
+  }
+  .floor {
+    position: absolute;
+    left: -8%;
+    right: -8%;
+    bottom: -140px;
+    height: 780px;
+    background-image:
+      linear-gradient(rgba(158, 209, 255, 0.20) 1.5px, transparent 1.5px),
+      linear-gradient(90deg, rgba(158, 209, 255, 0.20) 1.5px, transparent 1.5px);
+    background-size: 92px 92px;
+    transform: perspective(720px) rotateX(68deg);
+    transform-origin: center bottom;
+    -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.85) 8%, transparent 78%);
+    mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.85) 8%, transparent 78%);
+    opacity: 0.7;
+  }
+  .copy {
+    position: relative;
+    z-index: 3;
+    padding: 148px 140px 0;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .brand img {
+    width: 64px;
+    height: 64px;
+    border-radius: 16px;
+    display: block;
+    box-shadow: 0 0 0 1px rgba(158, 209, 255, 0.35), 0 10px 24px rgba(0, 0, 0, 0.35);
+  }
+  .brand span {
+    font-size: 32px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+  }
+  .pip {
+    width: 10px;
+    height: 10px;
+    margin-left: 4px;
+    border-radius: 50%;
+    background: #9ed1ff;
+    box-shadow: 0 0 0 6px rgba(158, 209, 255, 0.16);
+  }
+  h1 {
+    margin-top: 36px;
+    font-size: 108px;
+    line-height: 0.94;
+    font-weight: 600;
+    letter-spacing: -0.045em;
+    max-width: 1200px;
+  }
+  p {
+    margin-top: 28px;
+    max-width: 980px;
+    font-size: 36px;
+    line-height: 1.32;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    color: #a3a3a3;
+  }
+  .stage {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 1960px;
+    z-index: 2;
+  }
+  .glow {
+    position: absolute;
+    left: 22%;
+    right: 22%;
+    bottom: 28px;
+    height: 200px;
+    background: radial-gradient(ellipse at center, rgba(158, 209, 255, 0.62), transparent 68%);
+    filter: blur(8px);
+    pointer-events: none;
+  }
+  .phone {
+    position: absolute;
+    left: 50%;
+    bottom: 108px;
+    width: 860px;
+    margin-left: -430px;
+    padding: 13px;
+    border-radius: 78px;
+    background:
+      linear-gradient(165deg, #c5ccd4 0%, #8d949c 5%, #3a3e44 12%, #16181c 22%, #2c3036 48%, #0b0c0f 100%);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.55),
+      inset 0 0 0 3px #07080a,
+      0 0 0 1px rgba(158, 209, 255, 0.18),
+      0 0 70px rgba(158, 209, 255, 0.28),
+      0 40px 70px rgba(0, 0, 0, 0.55),
+      0 90px 140px rgba(0, 0, 0, 0.45);
+  }
+  .phone::before,
+  .phone::after {
+    content: "";
+    position: absolute;
+    left: -3px;
+    width: 4px;
+    border-radius: 3px;
+    background: linear-gradient(#8b9198, #2c2f34);
+  }
+  .phone::before { top: 18%; height: 7%; }
+  .phone::after { top: 28%; height: 12%; }
+  .screen {
+    position: relative;
+    aspect-ratio: 402 / 874;
+    border-radius: 66px;
+    overflow: hidden;
+    background: #000;
+    box-shadow:
+      inset 0 0 0 1.5px rgba(158, 209, 255, 0.40),
+      inset 0 0 36px rgba(158, 209, 255, 0.14);
+  }
+  .screen::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(115deg, rgba(255, 255, 255, 0.16), transparent 28%, transparent 70%, rgba(158, 209, 255, 0.05));
+  }
+  .screen img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: top center;
+    display: block;
+  }
+</style>
+</head>
+<body>
+  <article class="frame" id="slide">
+    <svg class="corners" viewBox="0 0 1952 2640" aria-hidden="true">
+      <path d="M0 0 H88 M0 0 V88"/>
+      <path d="M1952 0 H1864 M1952 0 V88"/>
+      <path d="M0 2640 H88 M0 2640 V2552"/>
+      <path d="M1952 2640 H1864 M1952 2640 V2552"/>
+    </svg>
+    <svg class="mesh" viewBox="0 0 2064 2752" aria-hidden="true">
+      <g fill="none" stroke="#9ed1ff" stroke-width="2" opacity="0.55">
+        <path d="M180 860 C300 940 340 1180 250 1380" opacity="0.7"/>
+        <path d="M250 1380 C170 1620 200 1840 140 2080" opacity="0.45"/>
+        <path d="M1880 820 C1760 1020 1800 1260 1700 1460" opacity="0.5"/>
+        <path d="M1700 1460 C1820 1680 1900 1880 1930 2140" opacity="0.35"/>
+        <path d="M250 1380 C620 1280 1400 1360 1700 1460" opacity="0.22"/>
+        <path d="M520 1680 C430 1860 460 2040 390 2220" opacity="0.28"/>
+        <path d="M1540 1640 C1640 1840 1680 2020 1760 2220" opacity="0.28"/>
+      </g>
+      <g fill="#9ed1ff">
+        <circle cx="180" cy="860" r="28" opacity="0.12"/>
+        <circle cx="180" cy="860" r="7"/>
+        <circle cx="250" cy="1380" r="36" opacity="0.14"/>
+        <circle cx="250" cy="1380" r="8"/>
+        <circle cx="140" cy="2080" r="22" opacity="0.10"/>
+        <circle cx="140" cy="2080" r="6"/>
+        <circle cx="1880" cy="820" r="30" opacity="0.12"/>
+        <circle cx="1880" cy="820" r="7"/>
+        <circle cx="1700" cy="1460" r="24" opacity="0.12"/>
+        <circle cx="1700" cy="1460" r="6"/>
+        <circle cx="1930" cy="2140" r="20" opacity="0.10"/>
+        <circle cx="1930" cy="2140" r="5"/>
+        <circle cx="520" cy="1680" r="18" opacity="0.10"/>
+        <circle cx="520" cy="1680" r="5"/>
+        <circle cx="390" cy="2220" r="16" opacity="0.10"/>
+        <circle cx="390" cy="2220" r="5"/>
+        <circle cx="1540" cy="1640" r="18" opacity="0.10"/>
+        <circle cx="1540" cy="1640" r="5"/>
+        <circle cx="1760" cy="2220" r="16" opacity="0.10"/>
+        <circle cx="1760" cy="2220" r="5"/>
+      </g>
+    </svg>
+    <div class="floor"></div>
+    <div class="grain"></div>
+    <div class="copy">
+      <div class="brand">
+        <img id="icon" alt="">
+        <span>Meshing</span>
+        <i class="pip"></i>
+      </div>
+      <h1 id="title"></h1>
+      <p id="sub"></p>
+    </div>
+    <div class="stage">
+      <div class="glow"></div>
+      <div class="phone">
+        <div class="screen">
+          <img id="shot" alt="">
+        </div>
+      </div>
+    </div>
+  </article>
+  <script>
+    const slides = {
+      "01-no-network": {
+        title: "Message with\nno signal",
+        sub: "The chat still moves from phone to phone over Bluetooth.",
+        shot: "shots/01-no-network.jpg"
+      },
+      "02-nearby": {
+        title: "Find someone\nnearby",
+        sub: "See who is a few Bluetooth hops away, then message them.",
+        shot: "shots/02-nearby.png"
+      },
+      "03-chats": {
+        title: "People you’ve\nalready reached",
+        sub: "Short notes stay on this phone, with the people the mesh has already found.",
+        shot: "shots/03-chats.png"
+      },
+      "06-payments": {
+        title: "Send sats\nin a chat",
+        sub: "Add them on this phone, send them to someone nearby, or cash out.",
+        shot: "shots/06-payments.png"
+      }
+    };
+    const id = new URLSearchParams(location.search).get("slide");
+    const slide = slides[id];
+    document.getElementById("title").innerHTML = slide.title.replace("\n", "<br>");
+    document.getElementById("sub").textContent = slide.sub;
+    document.getElementById("shot").src = slide.shot;
+    document.getElementById("icon").src = "shots/icon.png";
+  </script>
+</body>
+</html>

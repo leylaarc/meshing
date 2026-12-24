@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Meshing creative</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    overflow: hidden;
+    background: #a2d3fc;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: #000;
+  }
+  .canvas {
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(46% 80% at 72% 50%, rgba(255, 255, 255, 0.28), transparent 70%),
+      #a2d3fc;
+  }
+  .mesh {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .safe {
+    position: absolute;
+    display: flex;
+    align-items: center;
+  }
+  .header .safe { justify-content: center; gap: 120px; }
+  .search .safe { justify-content: center; gap: 160px; }
+  .copy { min-width: 0; }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  .brand img { width: 64px; height: 64px; display: block; }
+  .brand span {
+    font-size: 36px;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+  }
+  h1 {
+    font-size: 168px;
+    line-height: 0.94;
+    font-weight: 700;
+    letter-spacing: -0.045em;
+  }
+  p {
+    margin-top: 28px;
+    max-width: none;
+    font-size: 64px;
+    line-height: 1.12;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    color: #1a2430;
+  }
+  .phone {
+    flex-shrink: 0;
+    position: relative;
+    box-sizing: border-box;
+    aspect-ratio: 71.5 / 149.6;
+    padding: 7px;
+    background:
+      linear-gradient(165deg, #c5ccd4 0%, #8d949c 5%, #3a3e44 12%, #16181c 22%, #2c3036 48%, #0b0c0f 100%);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.7),
+      inset 0 0 0 2px #07080a,
+      0 0 0 1px rgba(255, 255, 255, 0.45),
+      0 0 36px rgba(255, 255, 255, 0.55),
+      0 22px 40px rgba(16, 42, 72, 0.22);
+  }
+  .phone::before,
+  .phone::after {
+    content: "";
+    position: absolute;
+    left: -2px;
+    width: 3px;
+    border-radius: 2px;
+    background: linear-gradient(#8b9198, #2c2f34);
+  }
+  .phone::before { top: 18%; height: 7%; }
+  .phone::after { top: 28%; height: 13%; }
+  .screen {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  }
+  .screen::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(115deg, rgba(255, 255, 255, 0.14), transparent 28%, transparent 72%, rgba(162, 211, 252, 0.08));
+  }
+  .screen img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: top center;
+    display: block;
+  }
+  .header .safe {
+    left: 1097px;
+    top: 493px;
+    width: 1646px;
+    height: 661px;
+    padding: 8px 8px 8px 4px;
+  }
+  .header .brand img { width: 72px; height: 72px; }
+  .header .brand span { font-size: 40px; }
+  .header h1 { font-size: 148px; }
+  .header p { font-size: 58px; margin-top: 26px; }
+  .header .phone { height: 632px; width: auto; border-radius: 44px; }
+  .header .screen { border-radius: 38px; }
+  .search .safe {
+    left: 836px;
+    top: 765px;
+    width: 2168px;
+    height: 1030px;
+    padding: 12px 8px;
+  }
+  .search h1 { font-size: 196px; }
+  .search p { font-size: 76px; margin-top: 32px; }
+  .search .brand { margin-bottom: 22px; }
+  .search .brand img { width: 88px; height: 88px; }
+  .search .brand span { font-size: 48px; }
+  .search .phone { height: 990px; width: auto; border-radius: 68px; padding: 10px; }
+  .search .screen { border-radius: 58px; }
+</style>
+</head>
+<body>
+  <div class="canvas" id="canvas">
+    <svg class="mesh" id="mesh" aria-hidden="true"></svg>
+    <div class="safe">
+      <div class="copy">
+        <div class="brand">
+          <img id="icon" alt="">
+          <span>Meshing</span>
+        </div>
+        <h1>Message with<br>no signal</h1>
+        <p id="sub"></p>
+      </div>
+      <div class="phone">
+        <div class="screen">
+          <img id="shot" alt="">
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const stroke = "rgba(16,42,72,0.34)";
+    const node = "#f7fbff";
+    const halo = "rgba(16,42,72,0.16)";
+    function net(lines, dots) {
+      const paths = lines.map(([d, o]) => `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="3" opacity="${o}"/>`).join("");
+      const circles = dots.map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r + 16}" fill="${halo}"/><circle cx="${x}" cy="${y}" r="${r}" fill="${node}" stroke="${stroke}" stroke-width="3"/>`).join("");
+      return paths + circles;
+    }
+    const headerMesh = net(
+      [
+        ["M180 280 C320 360 420 520 300 700", "0.9"],
+        ["M300 700 C220 900 260 1100 180 1320", "0.55"],
+        ["M300 700 C520 640 700 760 860 900", "0.35"],
+        ["M3480 240 C3340 380 3280 560 3380 760", "0.85"],
+        ["M3380 760 C3500 960 3560 1140 3660 1360", "0.5"],
+        ["M3380 760 C3160 700 3020 820 2920 980", "0.32"]
+      ],
+      [[180, 280, 8], [300, 700, 10], [180, 1320, 7], [860, 900, 6], [3480, 240, 8], [3380, 760, 10], [3660, 1360, 7], [2920, 980, 6]]
+    );
+    const searchMesh = net(
+      [
+        ["M220 360 C380 480 460 700 340 940", "0.9"],
+        ["M340 940 C240 1180 280 1460 200 1760", "0.55"],
+        ["M200 1760 C300 1980 420 2140 560 2320", "0.4"],
+        ["M340 940 C560 860 700 980 820 1120", "0.28"],
+        ["M3600 320 C3440 500 3380 760 3500 1020", "0.85"],
+        ["M3500 1020 C3620 1280 3680 1560 3760 1840", "0.5"],
+        ["M3760 1840 C3600 2040 3460 2200 3320 2380", "0.4"],
+        ["M3500 1020 C3280 940 3140 1080 3040 1260", "0.28"]
+      ],
+      [[220, 360, 9], [340, 940, 11], [200, 1760, 8], [560, 2320, 7], [820, 1120, 6], [3600, 320, 9], [3500, 1020, 11], [3760, 1840, 8], [3320, 2380, 7], [3040, 1260, 6]]
+    );
+    const kind = new URLSearchParams(location.search).get("kind") || "header";
+    const sizes = {
+      header: [3840, 1646],
+      search: [3840, 2560]
+    };
+    const [w, h] = sizes[kind];
+    document.documentElement.className = kind;
+    document.body.className = kind;
+    const canvas = document.getElementById("canvas");
+    canvas.className = "canvas " + kind;
+    canvas.style.width = w + "px";
+    canvas.style.height = h + "px";
+    const mesh = document.getElementById("mesh");
+    mesh.setAttribute("viewBox", "0 0 " + w + " " + h);
+    mesh.innerHTML = kind === "search" ? searchMesh : headerMesh;
+    document.documentElement.style.width = w + "px";
+    document.documentElement.style.height = h + "px";
+    document.body.style.width = w + "px";
+    document.body.style.height = h + "px";
+    document.getElementById("icon").src = "shots/icon.png";
+    document.getElementById("shot").src = kind === "search" ? "shots/03-chats.png" : "shots/02-nearby.png";
+    document.getElementById("sub").textContent = kind === "search"
+      ? "Phone to phone over Bluetooth."
+      : "Phone to phone over Bluetooth.";
+  </script>
+</body>
+</html>

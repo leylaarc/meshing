@@ -60,6 +60,11 @@ public struct NearbyPeer: Equatable, Identifiable {
     public var nickname: String
     public var fingerprint: String
     public var lastSeen: Date
+    /// Hex x-only key, learned from an announcement after the two phones have met.
+    public var nostrPublicKey: String? = nil
+    /// Announce TLV `0xB1`. A Bitle site node sets this.
+    public var isRelay: Bool = false
+    public var signingPublicKey: Data = Data()
 }
 
 public struct IncomingChat: Equatable {
@@ -69,6 +74,23 @@ public struct IncomingChat: Equatable {
     public let sentAt: Date
 }
 
+public enum NodeHandshakeState: Equatable {
+    case none
+    case started
+    case ready
+}
+
+/// What the chat screen shows while a site node is in the test.
+public struct SiteLink: Equatable {
+    public var radioOn: Bool
+    public var linkCount: Int
+    public var nodeName: String?
+    public var handshake: NodeHandshakeState
+    public var handoff: String?
+
+    public static let empty = SiteLink(radioOn: false, linkCount: 0, nodeName: nil, handshake: .none, handoff: nil)
+}
+
 public enum MeshEvent: Equatable {
     case peers([NearbyPeer])
     case incoming(IncomingChat)
@@ -76,6 +98,7 @@ public enum MeshEvent: Equatable {
     /// The other phone's wallet accepted the payment with this id.
     case paymentAccepted(id: String)
     case radio(Bool)
+    case site(SiteLink)
 }
 
 public extension DeviceIdentity {
@@ -93,6 +116,10 @@ public final class MeshEngine {
     public var neighborCount = 0
     public var onEvent: ((MeshEvent) -> Void)?
     public var transmit: ((_ frame: Data, _ except: String?) -> Void)?
+    /// Included in announcements so someone we have met can reach us over Nostr later.
+    public var nostrPublicKey: Data?
+    /// Test hook. A phone leaves this off. A stand-in node sets it so the other phone deposits mail.
+    var announcesAsRelay = false
 
     private var sessions: [String: NoiseSessionBox] = [:]
     private var peers: [String: NearbyPeer] = [:]
@@ -102,6 +129,18 @@ public final class MeshEngine {
     private var fragments = FragmentAssembler()
     private var handshakeRole: [String: NoiseRole] = [:]
     private var handshakeAttempt: [String: Date] = [:]
+    private var radioOn = false
+    private var linkCount = 0
+    private var handoffNote: String?
+    private var publishedSite: SiteLink?
+    private var courierQueue: [CourierItem] = []
+
+    private struct CourierItem {
+        var messageID: String
+        var recipientPeerID: Data
+        var recipientNoiseKey: Data
+        var content: String
+    }
 
     private struct Pending {
         var peerID: Data
@@ -128,7 +167,9 @@ public final class MeshEngine {
         guard let payload = Announcement(
             nickname: identity.nickname,
             noisePublicKey: identity.noisePublicKey,
-            signingPublicKey: identity.signingPublicKey
+            signingPublicKey: identity.signingPublicKey,
+            nostrPublicKey: nostrPublicKey,
+            isRelay: announcesAsRelay
         ).encode() else { return }
         let packet = MeshPacket(
             type: WireType.announce,
@@ -148,7 +189,34 @@ public final class MeshEngine {
         guard let body = PrivateText(messageID: messageID, content: text).encode() else {
             return .waiting
         }
-        return enqueue(TypedPayload.wrap(.privateMessage, body), to: peerID, messageID: messageID)
+        let status = enqueue(TypedPayload.wrap(.privateMessage, body), to: peerID, messageID: messageID)
+        let deposited = depositCourier(messageID: messageID, content: text, to: peerID)
+        if deposited {
+            noteHandoff("Handed to the radio")
+            if status == .waiting {
+                onEvent?(.delivery(id: messageID, status: .sent))
+            }
+            return .sent
+        }
+        if status == .sent {
+            noteHandoff("Handed to the radio")
+        } else if neighborCount == 0 {
+            noteHandoff("Waiting for a node")
+        } else {
+            noteHandoff("Waiting for a handshake")
+        }
+        return status
+    }
+
+    /// Bluetooth calls this whenever the radio or the connection count changes.
+    func noteLink(radioOn: Bool, linkCount: Int) {
+        self.radioOn = radioOn
+        self.linkCount = linkCount
+        publishSite()
+    }
+
+    func currentSiteLink() -> SiteLink {
+        makeSiteLink()
     }
 
     /// One member's encrypted copy of a group note. `messageID` is this copy's id, so a delivery ack maps back to it.
@@ -175,7 +243,7 @@ public final class MeshEngine {
         return enqueue(TypedPayload.wrap(.groupNote, body), to: peerID, messageID: messageID)
     }
 
-    /// Queues a signed payment inside the same encrypted packet type relays already forward.
+    /// Queues a signed payment inside the encrypted packet. The receiving phone drops it.
     @discardableResult
     public func sendPayment(
         asset: String,
@@ -203,7 +271,7 @@ public final class MeshEngine {
         return enqueue(
             TypedPayload.wrap(.paymentReceipt, body),
             to: peerID,
-            messageID: PaymentReceipt.outboxID(for: messageID)
+            messageID: "receipt:" + messageID
         )
     }
 
@@ -236,6 +304,8 @@ public final class MeshEngine {
                 acceptHandshake(packet)
             case WireType.noiseEncrypted:
                 acceptEncrypted(packet)
+            case WireType.courier:
+                acceptCourier(packet)
             default:
                 break
             }
@@ -264,6 +334,12 @@ public final class MeshEngine {
         }
     }
 
+    /// Drops the Noise session as if this phone just relaunched. Tests use this;
+    /// a live phone does the same when the other side starts a handshake over.
+    func dropTransport(with peerID: Data) {
+        forgetSession(peerID.peerHex)
+    }
+
     /// Retries handshakes and messages that have not been acknowledged.
     /// A handshake is one attempt until this runs again; a lost radio write is not fatal.
     public func maintain(now: Date = Date()) {
@@ -282,6 +358,7 @@ public final class MeshEngine {
         for peerHex in Set(outbox.values.map(\.peerID.peerHex)) {
             flush(peerHex: peerHex, now: now)
         }
+        flushCourier()
     }
 
     private func enqueue(_ payload: Data, to peerID: Data, messageID: String) -> DeliveryStatus {
@@ -363,20 +440,38 @@ public final class MeshEngine {
             peerID: packet.senderID,
             nickname: announcement.nickname,
             fingerprint: announcement.noisePublicKey.peerHex,
-            lastSeen: Date()
+            lastSeen: Date(),
+            nostrPublicKey: announcement.nostrPublicKey.map(Hex.encode),
+            isRelay: announcement.isRelay,
+            signingPublicKey: announcement.signingPublicKey
         )
         peers[packet.senderID.peerHex] = peer
         onEvent?(.peers(nearbyPeers()))
+        if announcement.isRelay {
+            startHandshake(with: packet.senderID, now: Date())
+        }
         flush(peerHex: packet.senderID.peerHex)
+        flushCourier()
+        publishSite()
     }
 
     private func acceptHandshake(_ packet: MeshPacket) {
         let key = packet.senderID.peerHex
+        let hello = packet.payload.count == NoiseSessionBox.helloByteCount
+        if hello, sessions[key]?.isEstablished == true {
+            forgetSession(key)
+        }
         if sessions[key]?.isEstablished == true { return }
 
         let box: NoiseSessionBox
-        if packet.payload.count == NoiseSessionBox.helloByteCount {
-            if hasPriority(over: packet.senderID), handshakeRole[key] == .initiator, sessions[key] != nil {
+        if hello {
+            // A Bitle node yields on any fresh hello it receives. Yielding here too
+            // leaves both sides waiting. Keep the handshake this phone already started.
+            let relay = peers[key]?.isRelay == true
+            if relay, handshakeRole[key] == .initiator, sessions[key] != nil {
+                return
+            }
+            if !relay, hasPriority(over: packet.senderID), handshakeRole[key] == .initiator, sessions[key] != nil {
                 return
             }
             box = NoiseSessionBox(role: .responder, localStatic: identity.noisePrivate)
@@ -393,9 +488,7 @@ public final class MeshEngine {
         do {
             response = try box.read(packet.payload)
         } catch {
-            sessions[key] = nil
-            handshakeRole[key] = nil
-            handshakeAttempt[key] = nil
+            forgetSession(key)
             return
         }
         if let response {
@@ -414,20 +507,25 @@ public final class MeshEngine {
             // Peer id is the hash of the announced Noise static key. A handshake that
             // proves a different key is not the person this packet claims to be.
             guard let remote = box.remoteStaticKey, remote.sha256Prefix(8) == packet.senderID else {
-                sessions[key] = nil
-                handshakeRole[key] = nil
-                handshakeAttempt[key] = nil
+                forgetSession(key)
                 return
             }
             handshakeRole[key] = nil
             handshakeAttempt[key] = nil
             flush(peerHex: key)
+            flushCourier()
+            publishSite()
         }
     }
 
     private func acceptEncrypted(_ packet: MeshPacket) {
-        guard let box = sessions[packet.senderID.peerHex], box.isEstablished,
-              let plain = try? box.decrypt(packet.payload),
+        let key = packet.senderID.peerHex
+        guard let box = sessions[key], box.isEstablished else {
+            startHandshake(with: packet.senderID, now: Date())
+            return
+        }
+        // A packet from an old session is dropped. A new hello is what starts over.
+        guard let plain = try? box.decrypt(packet.payload),
               let (type, body) = TypedPayload.unwrap(plain) else { return }
         switch type {
         case .privateMessage:
@@ -446,24 +544,16 @@ public final class MeshEngine {
             outbox[messageID] = nil
             onEvent?(.delivery(id: messageID, status: .delivered))
         case .payment:
+            // Drop the signed bytes after decrypt. Ack so the packet stops circulating.
+            // Nothing is stored, and nothing is handed to a wallet.
             guard let payment = PaymentEnvelope.decode(body) else { return }
             if incomingIDs.insert(payment.messageID).inserted {
-                onEvent?(.incoming(IncomingChat(
-                    messageID: payment.messageID,
-                    from: packet.senderID,
-                    content: .payment(
-                        asset: payment.asset,
-                        note: payment.note,
-                        signedPayload: payment.signedPayload
-                    ),
-                    sentAt: Date(timeIntervalSince1970: TimeInterval(packet.timestamp) / 1000)
-                )))
+                sendDeliveryAck(for: payment.messageID, to: packet.senderID)
             }
-            sendDeliveryAck(for: payment.messageID, to: packet.senderID)
         case .paymentReceipt:
             guard let messageID = String(data: body, encoding: .utf8), !messageID.isEmpty else { return }
             onEvent?(.paymentAccepted(id: messageID))
-            sendDeliveryAck(for: PaymentReceipt.outboxID(for: messageID), to: packet.senderID)
+            sendDeliveryAck(for: "receipt:" + messageID, to: packet.senderID)
         case .groupNote:
             guard let note = GroupNote.decode(body) else { return }
             if incomingIDs.insert(note.messageID).inserted {
@@ -488,6 +578,12 @@ public final class MeshEngine {
         case .readReceipt:
             break
         }
+    }
+
+    private func forgetSession(_ key: String) {
+        sessions[key] = nil
+        handshakeRole[key] = nil
+        handshakeAttempt[key] = nil
     }
 
     private func sendDeliveryAck(for messageID: String, to peerID: Data) {
@@ -579,6 +675,126 @@ public final class MeshEngine {
             signature: nil,
             ttl: original.ttl
         )
+    }
+
+    /// Deposits a sealed copy with every site node we already have a session with.
+    /// The live packet still goes to the person. The copy waits on the node if their phone is locked.
+    private func depositCourier(messageID: String, content: String, to peerID: Data) -> Bool {
+        guard peers[peerID.peerHex]?.isRelay != true,
+              let fingerprint = peers[peerID.peerHex]?.fingerprint,
+              let noiseKey = Hex.decode(fingerprint),
+              noiseKey.count == 32 else { return false }
+        courierQueue.removeAll { $0.messageID == messageID }
+        courierQueue.append(CourierItem(
+            messageID: messageID,
+            recipientPeerID: peerID,
+            recipientNoiseKey: noiseKey,
+            content: content
+        ))
+        if courierQueue.count > 8 {
+            courierQueue.removeFirst(courierQueue.count - 8)
+        }
+        return flushCourier()
+    }
+
+    @discardableResult
+    private func flushCourier(nowMillis: UInt64 = MeshEngine.nowMillis()) -> Bool {
+        let relays = peers.values.filter { $0.isRelay && sessions[$0.id]?.isEstablished == true }
+        guard !relays.isEmpty, !courierQueue.isEmpty else { return false }
+        var sent = false
+        for item in courierQueue {
+            guard let ciphertext = Courier.seal(
+                messageID: item.messageID,
+                content: item.content,
+                from: identity,
+                to: item.recipientNoiseKey
+            ) else { continue }
+            let envelope = Courier.Envelope(
+                recipientTag: Courier.tag(for: item.recipientNoiseKey, day: Courier.epochDay(nowMillis)),
+                expiryMillis: nowMillis &+ Courier.lifetimeMillis,
+                ciphertext: ciphertext
+            )
+            guard let payload = Courier.encode(envelope) else { continue }
+            for relay in relays {
+                let packet = MeshPacket(
+                    type: WireType.courier,
+                    senderID: identity.peerID,
+                    recipientID: relay.peerID,
+                    timestamp: nowMillis,
+                    payload: payload,
+                    signature: nil,
+                    ttl: RelayPolicy.defaultTTL
+                )
+                guard let signed = PacketSigner.sign(packet, with: identity.signingPrivate) else { continue }
+                send(signed, except: nil)
+                sent = true
+            }
+        }
+        if sent {
+            courierQueue.removeAll()
+        }
+        return sent
+    }
+
+    private func acceptCourier(_ packet: MeshPacket) {
+        let now = Self.nowMillis()
+        guard let envelope = Courier.decode(packet.payload),
+              envelope.expiryMillis > now,
+              Courier.candidateTags(for: identity.noisePublicKey, at: now).contains(envelope.recipientTag),
+              let opened = Courier.open(envelope.ciphertext, with: identity) else { return }
+        if let known = peers[opened.senderID.peerHex],
+           !known.signingPublicKey.isEmpty,
+           known.signingPublicKey != opened.signingKey {
+            return
+        }
+        guard incomingIDs.insert(opened.messageID).inserted else { return }
+        onEvent?(.incoming(IncomingChat(
+            messageID: opened.messageID,
+            from: opened.senderID,
+            content: .text(opened.content),
+            sentAt: Date(timeIntervalSince1970: TimeInterval(packet.timestamp) / 1000)
+        )))
+        if sessions[opened.senderID.peerHex]?.isEstablished == true {
+            sendDeliveryAck(for: opened.messageID, to: opened.senderID)
+        }
+    }
+
+    private func noteHandoff(_ text: String) {
+        guard handoffNote != text else { return }
+        handoffNote = text
+        publishSite()
+    }
+
+    private func publishSite() {
+        let link = makeSiteLink()
+        guard link != publishedSite else { return }
+        publishedSite = link
+        onEvent?(.site(link))
+    }
+
+    private func makeSiteLink() -> SiteLink {
+        let relay = peers.values.filter(\.isRelay).max { rank($0) < rank($1) }
+        let handshake: NodeHandshakeState
+        if let relay, sessions[relay.id]?.isEstablished == true {
+            handshake = .ready
+        } else if let relay, sessions[relay.id] != nil || handshakeRole[relay.id] != nil {
+            handshake = .started
+        } else {
+            handshake = .none
+        }
+        return SiteLink(
+            radioOn: radioOn,
+            linkCount: linkCount,
+            nodeName: relay?.nickname,
+            handshake: handshake,
+            handoff: handoffNote
+        )
+    }
+
+    private func rank(_ peer: NearbyPeer) -> Int {
+        if sessions[peer.id]?.isEstablished == true { return 2 }
+        if sessions[peer.id] != nil || handshakeRole[peer.id] != nil { return 1 }
+        return 0
     }
 
     private static func nowMillis() -> UInt64 {

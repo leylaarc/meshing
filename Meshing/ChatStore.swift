@@ -10,7 +10,7 @@ struct StoredMessage: Codable, Identifiable, Equatable {
     var status: String
     var sentAt: Date
     var sender: String?
-    /// Signed payment bytes. Cleared once a wallet accepts them.
+    /// Left empty. Signed payment bytes are discarded and are not submitted.
     var payload: Data?
     var submitted: Bool
     /// This phone still needs to tell the sender that a wallet accepted the payment.
@@ -132,20 +132,25 @@ struct StoredThread: Codable, Identifiable, Equatable {
     var messages: [StoredMessage]
     var retention: String
     var archived: Bool
+    var unread: Int
     var members: [GroupMember]
+    /// People this phone no longer seals new notes for. Notes already in the chat stay.
+    var stopped: [String]
 
     var lastMessage: StoredMessage? { messages.max(by: { $0.sentAt < $1.sentAt }) }
     var retentionRule: Retention { Retention(rawValue: retention) ?? .keep }
     var isGroup: Bool { !members.isEmpty }
 
-    init(id: String, title: String, fingerprint: String, messages: [StoredMessage], retention: String = Retention.keep.rawValue, archived: Bool = false, members: [GroupMember] = []) {
+    init(id: String, title: String, fingerprint: String, messages: [StoredMessage], retention: String = Retention.keep.rawValue, archived: Bool = false, unread: Int = 0, members: [GroupMember] = [], stopped: [String] = []) {
         self.id = id
         self.title = title
         self.fingerprint = fingerprint
         self.messages = messages
         self.retention = retention
         self.archived = archived
+        self.unread = unread
         self.members = members
+        self.stopped = stopped
     }
 
     init(from decoder: Decoder) throws {
@@ -156,11 +161,13 @@ struct StoredThread: Codable, Identifiable, Equatable {
         messages = try container.decode([StoredMessage].self, forKey: .messages)
         retention = try container.decodeIfPresent(String.self, forKey: .retention) ?? Retention.keep.rawValue
         archived = try container.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        unread = try container.decodeIfPresent(Int.self, forKey: .unread) ?? 0
         members = try container.decodeIfPresent([GroupMember].self, forKey: .members) ?? []
+        stopped = try container.decodeIfPresent([String].self, forKey: .stopped) ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, fingerprint, messages, retention, archived, members
+        case id, title, fingerprint, messages, retention, archived, unread, members, stopped
     }
 
     func encode(to encoder: Encoder) throws {
@@ -171,7 +178,9 @@ struct StoredThread: Codable, Identifiable, Equatable {
         try container.encode(messages, forKey: .messages)
         try container.encode(retention, forKey: .retention)
         try container.encode(archived, forKey: .archived)
+        try container.encode(unread, forKey: .unread)
         try container.encode(members, forKey: .members)
+        try container.encode(stopped, forKey: .stopped)
     }
 }
 
@@ -192,11 +201,16 @@ final class ChatStore: ObservableObject {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         fileURL = folder.appendingPathComponent("chats.json")
         nickname = UserDefaults.standard.string(forKey: DeviceIdentity.nicknameDefaultsKey) ?? ""
+        if let data = UserDefaults.standard.data(forKey: Self.nostrPeersKey),
+           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            nostrPeers = decoded
+        }
         if let previewThreads {
             threads = previewThreads
             return
         }
         load()
+        discardSignedPayloads()
         loadBlocked()
         expire()
         expiry = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
@@ -207,6 +221,8 @@ final class ChatStore: ObservableObject {
     }
 
     private var expiry: Timer?
+    private var nostrPeers: [String: String] = [:]
+    private static let nostrPeersKey = "meshing.nostr.peers"
 
     var hasNickname: Bool { !nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -220,10 +236,22 @@ final class ChatStore: ObservableObject {
 
     var visibleThreads: [StoredThread] { threads.filter { !$0.archived } }
     var archivedThreads: [StoredThread] { threads.filter(\.archived) }
+    var archivedUnread: Int { archivedThreads.reduce(0) { $0 + $1.unread } }
 
     func deleteThread(_ peerHex: String) {
         threads.removeAll { $0.id == peerHex }
         save()
+    }
+
+    /// Chats, blocks, remembered phones, and the name. Files go before the screen updates.
+    func eraseAll() {
+        threads = []
+        blocked = []
+        nostrPeers = [:]
+        try? FileManager.default.removeItem(at: fileURL)
+        UserDefaults.standard.removeObject(forKey: Self.blockedKey)
+        UserDefaults.standard.removeObject(forKey: Self.nostrPeersKey)
+        nickname = ""
     }
 
     func archiveThread(_ peerHex: String) {
@@ -269,33 +297,61 @@ final class ChatStore: ObservableObject {
         guard !trimmed.isEmpty, members.count >= 2 else { return }
         if let index = threads.firstIndex(where: { $0.id == id }) {
             threads[index].title = trimmed
-            threads[index].members = merge(threads[index].members, members)
+            threads[index].members = merge(threads[index].members, members, stopped: threads[index].stopped)
         } else {
-            threads.insert(StoredThread(id: id, title: trimmed, fingerprint: "", messages: [], members: members), at: 0)
+            let kept = members.filter { !stoppedIDs(id).contains($0.id) }
+            threads.insert(StoredThread(id: id, title: trimmed, fingerprint: "", messages: [], members: kept), at: 0)
         }
         save()
     }
 
-    private func merge(_ current: [GroupMember], _ incoming: [GroupMember]) -> [GroupMember] {
+    /// New notes from this phone are not sealed for this person. Notes already here stay, and they are not told.
+    func stopSending(groupID: String, memberID: String) {
+        guard let index = threads.firstIndex(where: { $0.id == groupID }),
+              threads[index].members.contains(where: { $0.id == memberID }) else { return }
+        if !threads[index].stopped.contains(memberID) {
+            threads[index].stopped.append(memberID)
+        }
+        threads[index].members.removeAll { $0.id == memberID }
+        save()
+    }
+
+    private func stoppedIDs(_ groupID: String) -> Set<String> {
+        Set(threads.first { $0.id == groupID }?.stopped ?? [])
+    }
+
+    private func merge(_ current: [GroupMember], _ incoming: [GroupMember], stopped: [String]) -> [GroupMember] {
+        let stoppedIDs = Set(stopped)
         var byID = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
-        for member in incoming {
+        let arriving = incoming.filter { !stoppedIDs.contains($0.id) }
+        for member in arriving {
             if let existing = byID[member.id], !existing.name.isEmpty, member.name.isEmpty {
                 continue
             }
             byID[member.id] = member
         }
-        return incoming.map { byID[$0.id] ?? $0 }
+        return arriving.map { byID[$0.id] ?? $0 }
     }
 
-    func appendIncoming(peerHex: String, title: String, message: StoredMessage) {
+    func appendIncoming(peerHex: String, title: String, message: StoredMessage, markUnread: Bool = true) {
         guard !isBlocked(peerHex) else { return }
         openThread(peerHex: peerHex, title: title, fingerprint: thread(for: peerHex)?.fingerprint ?? "")
         guard let index = threads.firstIndex(where: { $0.id == peerHex }) else { return }
         guard !threads[index].messages.contains(where: { $0.id == message.id }) else { return }
         threads[index].messages.append(message)
         threads[index].archived = false
+        if markUnread {
+            threads[index].unread += 1
+        }
         let updated = threads.remove(at: index)
         threads.insert(updated, at: 0)
+        save()
+    }
+
+    func markRead(_ peerHex: String) {
+        guard let index = threads.firstIndex(where: { $0.id == peerHex }) else { return }
+        guard threads[index].unread != 0 else { return }
+        threads[index].unread = 0
         save()
     }
 
@@ -321,78 +377,55 @@ final class ChatStore: ObservableObject {
             let rule = threads[index].retentionRule
             guard rule == .day || rule == .week else { continue }
             let kept = threads[index].messages.filter { rule.keeps($0.sentAt, now: now) }
-            if kept.count != threads[index].messages.count {
+            let incomingLeft = kept.filter { !$0.outgoing }.count
+            let unread = min(threads[index].unread, incomingLeft)
+            if kept.count != threads[index].messages.count || unread != threads[index].unread {
                 threads[index].messages = kept
+                threads[index].unread = unread
                 changed = true
             }
         }
         if changed { save() }
     }
 
-    func heldPayments() -> [HeldPayment] {
-        threads.flatMap { thread in
-            thread.messages.compactMap { message in
-                guard message.kind == "payment", !message.submitted, let payload = message.payload else { return nil }
-                return HeldPayment(
-                    messageID: message.id,
-                    asset: message.asset ?? "",
-                    note: message.text,
-                    signedPayload: payload
-                )
-            }
-        }
-    }
-
-    func markPaymentSubmitted(_ messageID: String, awaitReceipt: Bool) {
-        var changed = false
-        for threadIndex in threads.indices {
-            guard let messageIndex = threads[threadIndex].messages.firstIndex(where: { $0.id == messageID }) else { continue }
-            threads[threadIndex].messages[messageIndex].submitted = true
-            threads[threadIndex].messages[messageIndex].payload = nil
-            if awaitReceipt {
-                threads[threadIndex].messages[messageIndex].receiptPending = true
-            }
-            changed = true
-        }
-        if changed { save() }
-    }
-
-    func finishReceipt(_ messageID: String) {
-        var changed = false
-        for threadIndex in threads.indices {
-            guard let messageIndex = threads[threadIndex].messages.firstIndex(where: { $0.id == messageID }) else { continue }
-            guard threads[threadIndex].messages[messageIndex].receiptPending else { continue }
-            threads[threadIndex].messages[messageIndex].receiptPending = false
-            changed = true
-        }
-        if changed { save() }
-    }
-
-    func peerHex(forMessage messageID: String) -> String? {
-        threads.first { thread in thread.messages.contains { $0.id == messageID } }?.id
-    }
-
-    func outgoingPayment(_ messageID: String) -> Bool {
-        threads.contains { thread in
-            thread.messages.contains { $0.id == messageID && $0.outgoing && $0.kind == "payment" }
-        }
-    }
-
-    var pendingReceipts: [(peerHex: String, messageID: String)] {
-        threads.flatMap { thread in
-            thread.messages.compactMap { message in
-                guard message.kind == "payment", message.receiptPending else { return nil }
-                return (thread.id, message.id)
-            }
-        }
-    }
-
     func updateStatus(messageID: String, status: DeliveryStatus) {
+        let rank: [DeliveryStatus: Int] = [.waiting: 0, .sent: 1, .delivered: 2]
+        var changed = false
         for threadIndex in threads.indices {
             guard let messageIndex = threads[threadIndex].messages.firstIndex(where: { $0.id == messageID }) else { continue }
+            let current = DeliveryStatus(rawValue: threads[threadIndex].messages[messageIndex].status) ?? .waiting
+            guard (rank[status] ?? 0) > (rank[current] ?? 0) else { continue }
             threads[threadIndex].messages[messageIndex].status = status.rawValue
+            changed = true
         }
-        save()
+        if changed { save() }
+    }
+
+    func rememberNostrKey(_ nostrHex: String, for peerHex: String) {
+        let key = nostrHex.lowercased()
+        guard key.count == 64, nostrPeers[peerHex] != key else { return }
+        nostrPeers[peerHex] = key
+        guard let data = try? JSONEncoder().encode(nostrPeers) else { return }
+        UserDefaults.standard.set(data, forKey: Self.nostrPeersKey)
+    }
+
+    func nostrKey(for peerHex: String) -> String? {
+        nostrPeers[peerHex]
+    }
+
+    func peerHex(forNostrKey nostrHex: String) -> String? {
+        let key = nostrHex.lowercased()
+        return nostrPeers.first { $0.value == key }?.key
+    }
+
+    /// Outgoing notes that never reached a filled check. The relay path retries these once Bluetooth goes quiet.
+    var undeliveredOutgoing: [(peerHex: String, message: StoredMessage)] {
+        threads.flatMap { thread in
+            guard !thread.isGroup else { return [(peerHex: String, message: StoredMessage)]() }
+            return thread.messages
+                .filter { $0.outgoing && $0.kind == "text" && $0.status != DeliveryStatus.delivered.rawValue }
+                .map { (thread.id, $0) }
+        }
     }
 
     var waitingOutgoing: [(peerHex: String, message: StoredMessage)] {
@@ -400,9 +433,7 @@ final class ChatStore: ObservableObject {
             guard !thread.isGroup else { return [(peerHex: String, message: StoredMessage)]() }
             return thread.messages
                 .filter { message in
-                    guard message.outgoing, message.status == DeliveryStatus.waiting.rawValue else { return false }
-                    if message.kind == "text" { return true }
-                    return message.kind == "payment" && message.payload != nil
+                    message.outgoing && message.status == DeliveryStatus.waiting.rawValue && message.kind == "text"
                 }
                 .map { (thread.id, $0) }
         }
@@ -413,6 +444,16 @@ final class ChatStore: ObservableObject {
             guard thread.isGroup else { return [(thread: StoredThread, message: StoredMessage)]() }
             return thread.messages
                 .filter { $0.outgoing && $0.status == DeliveryStatus.waiting.rawValue && $0.kind == "group" }
+                .map { (thread, $0) }
+        }
+    }
+
+    /// Group notes that have not reached every member. Each member's copy can still go out on the relay.
+    var undeliveredGroups: [(thread: StoredThread, message: StoredMessage)] {
+        threads.flatMap { thread in
+            guard thread.isGroup else { return [(thread: StoredThread, message: StoredMessage)]() }
+            return thread.messages
+                .filter { $0.outgoing && $0.kind == "group" && $0.status != DeliveryStatus.delivered.rawValue }
                 .map { (thread, $0) }
         }
     }
@@ -436,11 +477,27 @@ final class ChatStore: ObservableObject {
         threads = decoded
     }
 
+    /// Signed payment bytes are not kept and are not handed to a wallet.
+    private func discardSignedPayloads() {
+        var changed = false
+        for threadIndex in threads.indices {
+            for messageIndex in threads[threadIndex].messages.indices {
+                guard threads[threadIndex].messages[messageIndex].payload != nil
+                    || threads[threadIndex].messages[messageIndex].receiptPending else { continue }
+                threads[threadIndex].messages[messageIndex].payload = nil
+                threads[threadIndex].messages[messageIndex].receiptPending = false
+                changed = true
+            }
+        }
+        if changed { save() }
+    }
+
     private func save() {
         let stored = threads.map { thread -> StoredThread in
             guard thread.retentionRule == .session else { return thread }
             var copy = thread
             copy.messages = []
+            copy.unread = 0
             return copy
         }
         guard let data = try? JSONEncoder().encode(stored) else { return }

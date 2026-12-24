@@ -73,7 +73,7 @@ struct NearbyPeopleView: View {
                             Text(peer.nickname)
                                 .font(.body.weight(.semibold))
                                 .foregroundStyle(MeshingTheme.text)
-                            Text("A few Bluetooth hops away")
+                            Text(peer.isRelay ? "Site node" : "A few Bluetooth hops away")
                                 .font(.subheadline)
                                 .foregroundStyle(MeshingTheme.muted)
                         }
@@ -167,6 +167,10 @@ struct PeerConfirmSheet: View {
                         .foregroundStyle(MeshingTheme.text)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Scan this with the camera on their phone, then open it in Meshing. It matches only if this is the key on that phone.")
+                        .font(.caption)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(MeshingTheme.muted)
                 }
                 .padding(.top, 8)
             } label: {

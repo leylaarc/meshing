@@ -10,9 +10,15 @@ let package = Package(
     products: [
         .library(name: "MeshCore", targets: ["MeshCore"])
     ],
+    dependencies: [
+        .package(path: "localPackages/Arti")
+    ],
     targets: [
         .target(
             name: "MeshCore",
+            dependencies: [
+                .product(name: "TorMint", package: "Arti")
+            ],
             linkerSettings: [
                 .linkedFramework("CoreBluetooth", .when(platforms: [.iOS])),
                 .linkedFramework("Security")

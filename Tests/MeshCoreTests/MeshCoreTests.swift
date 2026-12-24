@@ -114,6 +114,47 @@ final class MeshCoreTests: XCTestCase {
         _ = net
     }
 
+    func testHandshakeStartsOverAfterAPhoneRelaunches() {
+        let alice = node("Ada")
+        let bob = node("Bo")
+        let network = LineNetwork(nodes: [alice, bob])
+        alice.engine.announce()
+        bob.engine.announce()
+        var bobGot: [String] = []
+        var aliceGot: [String] = []
+        bob.engine.onEvent = { event in
+            if case .incoming(let chat) = event, case .text(let text) = chat.content {
+                bobGot.append(text)
+            }
+        }
+        alice.engine.onEvent = { event in
+            if case .incoming(let chat) = event, case .text(let text) = chat.content {
+                aliceGot.append(text)
+            }
+        }
+        let deliver = alice.engine.transmit
+        var aliceFrames: [Data] = []
+        alice.engine.transmit = { frame, except in
+            aliceFrames.append(frame)
+            deliver?(frame, except)
+        }
+        _ = alice.engine.sendText("first", to: bob.engine.identity.peerID, messageID: "m1")
+        XCTAssertEqual(bobGot, ["first"])
+        let stale = aliceFrames
+        alice.engine.dropTransport(with: bob.engine.identity.peerID)
+        _ = alice.engine.sendText("second", to: bob.engine.identity.peerID, messageID: "m2")
+        XCTAssertEqual(bobGot, ["first", "second"])
+        for frame in stale {
+            bob.engine.handleIncoming(frame, from: "stale")
+        }
+        _ = alice.engine.sendText("third", to: bob.engine.identity.peerID, messageID: "m3")
+        XCTAssertEqual(bobGot, ["first", "second", "third"])
+        bob.engine.dropTransport(with: alice.engine.identity.peerID)
+        _ = bob.engine.sendText("from bob", to: alice.engine.identity.peerID, messageID: "b1")
+        XCTAssertEqual(aliceGot, ["from bob"])
+        _ = network
+    }
+
     func testOutboxWaitsUntilANeighborExists() {
         let alice = node("Ada")
         let charlie = node("Chen")
@@ -181,7 +222,7 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertNil(PaymentLinks.chunks(tooLong, limit: 255))
     }
 
-    func testCashuTokenSplitsAcrossPrivateMessages() {
+    func testCashuTokenSplitsAcrossPrivateMessages() throws {
         let short = "cashuBzzzzzzzzzzzz"
         XCTAssertEqual(CashuParts.wire(short, limit: 255), [short])
         let token = "cashuB" + String(repeating: "z", count: 300)
@@ -195,6 +236,109 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertNil(box.add(parts[1]))
         XCTAssertEqual(box.add(parts[0]), token)
         XCTAssertGreaterThan(CashuParts.maxTokenBytes(limit: 255), 350)
+
+        let budget = CashuParts.maxTokenBytes(limit: 255)
+        var mixed = "cashuB"
+        while mixed.utf8.count + 3 <= budget { mixed += "€" }
+        while mixed.utf8.count < budget { mixed += "a" }
+        let mixedParts = try XCTUnwrap(CashuParts.wire(mixed, limit: 255))
+        XCTAssertLessThanOrEqual(mixedParts.count, CashuParts.maxParts)
+        XCTAssertTrue(mixedParts.allSatisfy { $0.utf8.count <= 255 })
+        var mixedBox = CashuPartBox()
+        var mixedJoined: String?
+        for part in mixedParts.reversed() {
+            mixedJoined = mixedBox.add(part) ?? mixedJoined
+        }
+        XCTAssertEqual(mixedJoined, mixed)
+    }
+
+    func testCashuPaymentCrossesTheMesh() throws {
+        let mint = "https://mint.example.com"
+        let signature = "02" + String(repeating: "ab", count: 32)
+        func note(_ amount: Int, _ secret: String) -> CashuProof {
+            CashuProof(id: "00ad268c4d1f5826", amount: amount, secret: secret, c: signature)
+        }
+
+        var sender = PocketWallet()
+        try sender.keepMinted(mintURL: mint, unit: "sat", proofs: [note(8, String(repeating: "a", count: 64))])
+        let short = try sender.send(amount: 8, memo: nil, maxUTF8Bytes: CashuParts.maxTokenBytes())
+        XCTAssertLessThanOrEqual(short.utf8.count, PrivateText.maxUTF8Bytes)
+        XCTAssertEqual(sender.spendable(), 0)
+
+        var proofs = [note(1, String(repeating: "b", count: 64))]
+        var long = ""
+        for extra in 1...24 {
+            proofs.append(note(1, String(repeating: "c", count: 32) + String(extra)))
+            var trial = PocketWallet()
+            try trial.keepMinted(mintURL: mint, unit: "sat", proofs: proofs)
+            long = try trial.send(amount: proofs.count, memo: "coffee", maxUTF8Bytes: CashuParts.maxTokenBytes())
+            if long.utf8.count > PrivateText.maxUTF8Bytes { break }
+        }
+        XCTAssertGreaterThan(long.utf8.count, PrivateText.maxUTF8Bytes)
+
+        let alice = node("Ada")
+        let relay = node("Relay")
+        let charlie = node("Chen")
+        var carried: [Data] = []
+        let nodes = [alice, relay, charlie]
+        for (index, node) in nodes.enumerated() {
+            node.engine.neighborCount = index == 1 ? 2 : 1
+            node.engine.transmit = { frame, _ in
+                if index == 1 { carried.append(frame) }
+                for neighbor in [index - 1, index + 1] where neighbor >= 0 && neighbor < nodes.count {
+                    nodes[neighbor].engine.handleIncoming(frame, from: "\(index)")
+                }
+            }
+        }
+        alice.engine.announce()
+        charlie.engine.announce()
+
+        var texts: [String] = []
+        var relayOpened = false
+        charlie.engine.onEvent = { event in
+            if case .incoming(let chat) = event, case .text(let text) = chat.content {
+                texts.append(text)
+            }
+        }
+        relay.engine.onEvent = { event in
+            if case .incoming = event { relayOpened = true }
+        }
+
+        let shortParts = try XCTUnwrap(CashuParts.wire(short))
+        let longParts = try XCTUnwrap(CashuParts.wire(long))
+        XCTAssertEqual(shortParts, [short])
+        XCTAssertGreaterThan(longParts.count, 1)
+        XCTAssertTrue(longParts.allSatisfy { $0.utf8.count <= PrivateText.maxUTF8Bytes })
+
+        for (index, part) in (shortParts + longParts).enumerated() {
+            XCTAssertEqual(
+                alice.engine.sendText(part, to: charlie.engine.identity.peerID, messageID: "pay-\(index)"),
+                .sent
+            )
+        }
+        XCTAssertEqual(texts, shortParts + longParts)
+        XCTAssertFalse(relayOpened)
+        XCTAssertFalse(carried.contains { $0.range(of: Data("cashu".utf8)) != nil })
+
+        var box = CashuPartBox()
+        var arrived: [String] = []
+        for part in texts.reversed() {
+            if CashuParts.parse(part) != nil {
+                if let token = box.add(part) { arrived.append(token) }
+            } else {
+                arrived.append(part)
+            }
+        }
+        XCTAssertEqual(Set(arrived), Set([short, long]))
+        XCTAssertEqual(PaymentLinks.chips(in: short).map(\.value), [short])
+        XCTAssertEqual(PaymentLinks.chips(in: long).map(\.value), [long])
+
+        var receiver = PocketWallet()
+        XCTAssertEqual(try receiver.claim(short), .saved(amount: 8, unit: "sat"))
+        XCTAssertEqual(try receiver.claim(long), .saved(amount: proofs.count, unit: "sat"))
+        XCTAssertEqual(receiver.hold(short), .pending)
+        XCTAssertEqual(receiver.hold(long), .pending)
+        XCTAssertEqual(receiver.pendingBatches().first?.proofs.count, 1 + proofs.count)
     }
 
     func testSecp256k1CashuBlindingRoundTrip() {
@@ -304,10 +448,10 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertEqual(proof.c, Hex.encode(point.compressed))
     }
 
-    func testDefaultMintFillsAnEmptyAddress() {
-        XCTAssertEqual(CashuMint.resolvedMintURL(""), "https://mint.minibits.cash/Bitcoin")
-        XCTAssertEqual(CashuMint.resolvedMintURL("  "), "https://mint.minibits.cash/Bitcoin")
-        XCTAssertEqual(CashuMint.resolvedMintURL("https://mint.example.com/"), "https://mint.example.com")
+    func testMintAddressComesFromTheToken() {
+        XCTAssertEqual(CashuCodec.canonicalMint("https://mint.example.com/"), "https://mint.example.com")
+        XCTAssertEqual(CashuCodec.canonicalMint(""), "")
+        XCTAssertNotEqual(CashuCodec.canonicalMint("  "), "https://mint.minibits.cash/Bitcoin")
     }
 
     func testMintQuoteParsesTheInvoice() {
@@ -323,6 +467,7 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertEqual(quote?.request, "lnbc10n")
         XCTAssertEqual(quote?.expiry, 1_700_000_000)
         XCTAssertEqual(CashuMint.parseState(json), .unpaid)
+        XCTAssertEqual(CashuMint.parseState(["state": "PENDING"]), .unpaid)
         XCTAssertEqual(CashuMint.parseState(["paid": true]), .paid)
         XCTAssertEqual(CashuMint.parseState(["state": "ISSUED"]), .issued)
     }
@@ -483,6 +628,23 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertEqual(wallet.spendable(), 1)
     }
 
+    func testProofFeeRoundsUp() {
+        let priced = CashuProof(id: "00", amount: 1, secret: "a", c: "02" + String(repeating: "aa", count: 32))
+        XCTAssertEqual(CashuMint.proofFee([priced, priced], fees: ["00": 1000]), 2)
+        XCTAssertEqual(CashuMint.proofFee([priced], fees: [:]), 0)
+    }
+
+    func testRequestQuoteRefusesABlankMint() async {
+        do {
+            _ = try await CashuMint.requestQuote(mintURL: "  ", amount: 1)
+            XCTFail("a blank mint address should be refused")
+        } catch let error as CashuMintError {
+            XCTAssertEqual(error, .invalidResponse)
+        } catch {
+            XCTFail("unexpected error \(error)")
+        }
+    }
+
     func testPocketWalletSendsExactNotes() throws {
         let c = "02" + String(repeating: "ab", count: 32)
         let one = CashuProof(id: "00ad268c4d1f5826", amount: 1, secret: "one", c: c)
@@ -557,7 +719,7 @@ final class MeshCoreTests: XCTestCase {
             messageID: "pay-1"
         )
         XCTAssertEqual(status, .sent)
-        XCTAssertEqual(incoming?.content, .payment(asset: "lightning", note: "coffee", signedPayload: signed))
+        XCTAssertNil(incoming)
         _ = network
     }
 
@@ -580,12 +742,10 @@ final class MeshCoreTests: XCTestCase {
         alice.engine.announce()
         charlie.engine.announce()
 
-        var delivered: Data?
+        var delivered = false
         var relayOpened = false
         charlie.engine.onEvent = { event in
-            if case .incoming(let chat) = event, case .payment(_, _, let payload) = chat.content {
-                delivered = payload
-            }
+            if case .incoming = event { delivered = true }
         }
         relay.engine.onEvent = { event in
             if case .incoming = event { relayOpened = true }
@@ -601,28 +761,9 @@ final class MeshCoreTests: XCTestCase {
             ),
             .sent
         )
-        XCTAssertEqual(delivered, secret)
+        XCTAssertFalse(delivered)
         XCTAssertFalse(relayOpened)
         XCTAssertFalse(carried.contains { $0.range(of: secret) != nil })
-    }
-
-    func testPaymentHandoffWaitsForInternet() {
-        let payment = HeldPayment(
-            messageID: "pay-1",
-            asset: "lightning",
-            note: "coffee",
-            signedPayload: Data("lnbc-signed".utf8)
-        )
-        var calls = 0
-        let submit: (HeldPayment) -> Bool = { item in
-            calls += 1
-            return item.signedPayload == payment.signedPayload
-        }
-        XCTAssertEqual(PaymentHandoff.attempt([payment], online: false, submit: submit), [])
-        XCTAssertEqual(calls, 0)
-        XCTAssertEqual(PaymentHandoff.attempt([payment], online: true, submit: { _ in false }), [])
-        XCTAssertEqual(PaymentHandoff.attempt([payment], online: true, submit: submit), ["pay-1"])
-        XCTAssertEqual(calls, 1)
     }
 
     func testPaymentReceiptReachesTheSenderWithoutThePayload() {
@@ -810,6 +951,299 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertFalse(sync.shouldRelay)
     }
 
+    func testKeyLinkKeepsTheKey() {
+        let fingerprint = String(repeating: "ab", count: 32)
+        let url = URL(string: KeyLink.url(for: fingerprint))!
+        XCTAssertEqual(KeyLink.fingerprint(in: url), fingerprint)
+        XCTAssertEqual(KeyLink.fingerprint(in: URL(string: "meshing:\(fingerprint)")!), fingerprint)
+        XCTAssertNil(KeyLink.fingerprint(in: URL(string: "meshing://key/")!))
+        XCTAssertNil(KeyLink.fingerprint(in: URL(string: "https://example.com")!))
+    }
+
+    func testFieldInverseMatchesMultiplication() {
+        let samples = [
+            Secp256k1.Scalar(limbs: (1, 0, 0, 0)),
+            Secp256k1.Scalar(limbs: (2, 0, 0, 0)),
+            Secp256k1.Scalar(limbs: (3, 0, 0, 0)),
+            Secp256k1.Scalar(limbs: (0xFFFF, 1, 2, 3)),
+            Secp256k1.Field.prime.n.limbsMinusOne()
+        ]
+        for scalar in samples {
+            let field = Secp256k1.Field(n: scalar)
+            XCTAssertTrue((field * field.inverse()).n.limbs == Secp256k1.Scalar.one.limbs)
+        }
+    }
+
+    func testSchnorrMatchesBIP340() {
+        let secret = hex("0000000000000000000000000000000000000000000000000000000000000003")
+        let pub = hex("F9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9")
+        let aux = Data(count: 32)
+        let message = Data(count: 32)
+        let signature = hex("E907831F80848D1069A5371B402410364BDF1C5F8307B0084C55F1CE2DCA821525F66A4A85EA8B71E482A74F382D2CE5EBEEE8FDB2172F477DF4900D310536C0")
+        XCTAssertEqual(Schnorr.publicKey(for: secret), pub)
+        XCTAssertEqual(Schnorr.sign(message: message, secret: secret, aux: aux), signature)
+        XCTAssertTrue(Schnorr.verify(message: message, publicKey: pub, signature: signature))
+        let odd = hex("EEFDEA4CDB677750A420FEE807EACF21EB9898AE79B9768766E4FAA04A2D4A34")
+        XCTAssertFalse(Schnorr.verify(message: message, publicKey: odd, signature: signature))
+    }
+
+    func testNIP44MatchesTheSpecVector() {
+        let secret = Data(count: 31) + Data([1])
+        let other = Data(count: 31) + Data([2])
+        let publicKey = Schnorr.publicKey(for: other)!
+        let conversation = NIP44.conversationKey(secret: secret, publicKey: publicKey)!
+        XCTAssertEqual(Hex.encode(conversation), "c41c775356fd92eadc63ff5a0dc1da211b268cbea22316767095b2871ea1412d")
+        let nonce = Data(count: 31) + Data([1])
+        let payload = NIP44.encrypt(plaintext: "a", conversationKey: conversation, nonce: nonce)
+        XCTAssertEqual(
+            payload,
+            "AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABee0G5VSK0/9YypIObAtDKfYEAjD35uVkHyB0F4DwrcNaCXlCWZKaArsGrY6M9wnuTMxWfp1RTN9Xga8no+kF5Vsb"
+        )
+        XCTAssertEqual(NIP44.decrypt(payload: payload!, conversationKey: conversation), "a")
+        XCTAssertEqual(NIP44.paddedLength(for: 1), 32)
+        XCTAssertEqual(NIP44.paddedLength(for: 33), 64)
+    }
+
+    func testGiftWrapRoundTripAndAnnouncementKey() throws {
+        let alice = NostrIdentity.generate()
+        let bob = NostrIdentity.generate()
+        let event = try XCTUnwrap(NostrDM.wrap(
+            letter: .text(id: "m1", body: "hello from afar", peer: "0011223344556677"),
+            recipientPublicKey: bob.publicKey,
+            sender: alice
+        ))
+        XCTAssertEqual(event.kind, 1059)
+        XCTAssertTrue(event.hasValidSignature)
+        XCTAssertNotEqual(event.pubkey, alice.publicKeyHex)
+        let opened = try XCTUnwrap(NostrDM.open(event, recipient: bob))
+        XCTAssertEqual(NostrLetter.decode(opened.content), .text(id: "m1", body: "hello from afar", peer: "0011223344556677"))
+        XCTAssertEqual(opened.senderPublicKey, alice.publicKey)
+        let members = ["0011223344556677", "aabbccddeeff0011"]
+        let names = ["Ada", "Bea"]
+        let group = try XCTUnwrap(NostrDM.wrap(
+            letter: .group(
+                id: "m2|aabbccddeeff0011|0",
+                group: "group-1",
+                title: "Trip",
+                sender: "Ada",
+                body: "still here",
+                memberIDs: members,
+                memberNames: names
+            ),
+            recipientPublicKey: bob.publicKey,
+            sender: alice
+        ))
+        let openedGroup = try XCTUnwrap(NostrDM.open(group, recipient: bob))
+        XCTAssertEqual(
+            NostrLetter.decode(openedGroup.content),
+            .group(
+                id: "m2|aabbccddeeff0011|0",
+                group: "group-1",
+                title: "Trip",
+                sender: "Ada",
+                body: "still here",
+                memberIDs: members,
+                memberNames: names
+            )
+        )
+        XCTAssertNil(NostrLetter.decode(NostrDM.open(group, recipient: alice)?.content ?? ""))
+        XCTAssertNil(NostrLetter.group(
+            id: "m2",
+            group: "group-1",
+            title: "Trip",
+            sender: "Ada",
+            body: "still here",
+            memberIDs: ["0011223344556677"],
+            memberNames: ["Ada"]
+        ).encoded())
+        XCTAssertNil(NostrDM.open(event, recipient: alice))
+
+        var broken = event
+        broken.signature = String(repeating: "0", count: 128)
+        XCTAssertNil(NostrDM.open(broken, recipient: bob))
+
+        let mesh = DeviceIdentity.generate(nickname: "Ada")
+        let announcement = Announcement(
+            nickname: "Ada",
+            noisePublicKey: mesh.noisePublicKey,
+            signingPublicKey: mesh.signingPublicKey,
+            nostrPublicKey: alice.publicKey
+        )
+        let decoded = try XCTUnwrap(Announcement.decode(announcement.encode()!))
+        XCTAssertEqual(decoded.nostrPublicKey, alice.publicKey)
+        let legacy = Announcement(
+            nickname: "Ada",
+            noisePublicKey: mesh.noisePublicKey,
+            signingPublicKey: mesh.signingPublicKey
+        )
+        XCTAssertNil(Announcement.decode(legacy.encode()!)?.nostrPublicKey)
+    }
+
+    func testRelayReturnsAGiftWrap() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["MESH_RELAY"] == "1")
+        let alice = NostrIdentity.generate()
+        let bob = NostrIdentity.generate()
+        let event = try XCTUnwrap(NostrDM.wrap(
+            letter: .text(id: "relay-1", body: "via relay", peer: "0011223344556677"),
+            recipientPublicKey: bob.publicKey,
+            sender: alice
+        ))
+        let probe = RelayProbe(pubkey: bob.publicKeyHex)
+        probe.start()
+        let opened = expectation(description: "socket open")
+        probe.onOpen = { opened.fulfill() }
+        wait(for: [opened], timeout: 20)
+        let arrived = expectation(description: "relay returned the gift wrap")
+        probe.onEvent = { incoming in
+            if incoming.id == event.id { arrived.fulfill() }
+        }
+        probe.send(try XCTUnwrap(event.relayFrame()))
+        let result = XCTWaiter.wait(for: [arrived], timeout: 20)
+        let log = probe.log.joined(separator: "\n")
+        try? log.write(toFile: "/tmp/nostr-relay-log.txt", atomically: true, encoding: .utf8)
+        if result != .completed {
+            XCTFail(log)
+        }
+        probe.stop()
+    }
+
+    /// The same client the app uses, against a relay that is up. damus was returning 503.
+    func testClientReturnsAGiftWrap() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["MESH_RELAY"] == "1")
+        let alice = NostrIdentity.generate()
+        let bob = NostrIdentity.generate()
+        let event = try XCTUnwrap(NostrDM.wrap(
+            letter: .text(id: "relay-2", body: "via client", peer: "0011223344556677"),
+            recipientPublicKey: bob.publicKey,
+            sender: alice
+        ))
+        let client = NostrClient(relays: [URL(string: "wss://nos.lol")!])
+        let published = expectation(description: "relay accepted the gift wrap")
+        let arrived = expectation(description: "client returned the gift wrap")
+        client.onPublished = { id in
+            if id == event.id { published.fulfill() }
+        }
+        client.onGiftWrap = { incoming in
+            if incoming.id == event.id { arrived.fulfill() }
+        }
+        client.start(watching: bob.publicKeyHex)
+        client.publish(event)
+        wait(for: [published, arrived], timeout: 40)
+        client.stop()
+    }
+
+    private func hex(_ value: String) -> Data {
+        Hex.decode(value)!
+    }
+
+    func testSignedBytesUseBitlePadding() {
+        let identity = DeviceIdentity.generate(nickname: "Ada")
+        let small = MeshPacket(
+            type: WireType.announce,
+            senderID: identity.peerID,
+            recipientID: nil,
+            timestamp: 1,
+            payload: Data(repeating: 0xAB, count: 200),
+            signature: nil,
+            ttl: 7
+        )
+        XCTAssertEqual(small.signingBytes()?.count, 256)
+        let boundary = MeshPacket(
+            type: WireType.announce,
+            senderID: identity.peerID,
+            recipientID: nil,
+            timestamp: 1,
+            payload: Data(repeating: 0xAB, count: 230),
+            signature: nil,
+            ttl: 7
+        )
+        // 22 byte header + 230 = 252. The next block is 512, and a 260-byte pad
+        // cannot be written as PKCS#7, so the signed bytes stay unpadded.
+        XCTAssertEqual(boundary.signingBytes()?.count, 252)
+    }
+
+    func testShortTextCrossesTwoHops() {
+        let alice = node("Ada")
+        let first = node("NodeA")
+        let second = node("NodeB")
+        let bob = node("Bo")
+        let network = LineNetwork(nodes: [alice, first, second, bob])
+        alice.engine.announce()
+        bob.engine.announce()
+        var received: [String] = []
+        bob.engine.onEvent = { event in
+            if case .incoming(let chat) = event, case .text(let text) = chat.content {
+                received.append(text)
+            }
+        }
+        let status = alice.engine.sendText("across", to: bob.engine.identity.peerID, messageID: "hop")
+        XCTAssertEqual(status, .sent)
+        XCTAssertEqual(received, ["across"])
+        let reply = bob.engine.sendText("back", to: alice.engine.identity.peerID, messageID: "reply")
+        XCTAssertEqual(reply, .sent)
+        _ = network
+    }
+
+    func testCourierWaitsUntilTheRecipientReturns() throws {
+        let alice = node("Ada")
+        let relay = node("Node")
+        relay.engine.announcesAsRelay = true
+        relay.engine.maxFrameBytes = 512
+        alice.engine.maxFrameBytes = 512
+        let network = LineNetwork(nodes: [alice, relay])
+        relay.engine.announce()
+        alice.engine.announce()
+        let link = alice.engine.currentSiteLink()
+        XCTAssertEqual(link.nodeName, "Node")
+        XCTAssertEqual(link.handshake, .ready)
+
+        let charlie = node("Chen")
+        charlie.engine.maxFrameBytes = 512
+        var introduction: [Data] = []
+        charlie.engine.transmit = { frame, _ in introduction.append(frame) }
+        charlie.engine.neighborCount = 1
+        charlie.engine.announce()
+        for frame in introduction {
+            alice.engine.handleIncoming(frame, from: "charlie")
+        }
+
+        let deliver = alice.engine.transmit
+        var sent: [Data] = []
+        alice.engine.transmit = { frame, except in
+            sent.append(frame)
+            deliver?(frame, except)
+        }
+        let status = alice.engine.sendText("hello", to: charlie.engine.identity.peerID, messageID: "mail-1")
+        XCTAssertEqual(status, .sent)
+        XCTAssertEqual(alice.engine.currentSiteLink().handoff, "Handed to the radio")
+
+        let deposits = sent.compactMap { BinaryProtocol.decode($0) }.filter { $0.type == WireType.courier }
+        let deposit = try XCTUnwrap(deposits.first)
+        XCTAssertEqual(deposit.recipientID, relay.engine.identity.peerID)
+        XCTAssertTrue(PacketSigner.verify(deposit, publicKey: alice.engine.identity.signingPublicKey))
+        let envelope = try XCTUnwrap(Courier.decode(deposit.payload))
+        XCTAssertEqual(
+            envelope.recipientTag,
+            Courier.tag(for: charlie.engine.identity.noisePublicKey, day: Courier.epochDay(deposit.timestamp))
+        )
+
+        var got: [String] = []
+        charlie.engine.onEvent = { event in
+            if case .incoming(let chat) = event, case .text(let text) = chat.content {
+                got.append(text)
+            }
+        }
+        var handover = deposit
+        handover.senderID = relay.engine.identity.peerID
+        handover.recipientID = charlie.engine.identity.peerID
+        handover.signature = nil
+        charlie.engine.handleIncoming(BinaryProtocol.encode(handover, padding: false)!, from: "node")
+        XCTAssertEqual(got, ["hello"])
+        charlie.engine.handleIncoming(BinaryProtocol.encode(handover, padding: false)!, from: "node")
+        XCTAssertEqual(got, ["hello"])
+        _ = network
+    }
+
     private func node(_ name: String) -> Node {
         let engine = MeshEngine(identity: .generate(nickname: name), maxFrameBytes: 180)
         return Node(engine: engine)
@@ -842,5 +1276,98 @@ private final class LineNetwork {
                 }
             }
         }
+    }
+}
+
+private final class RelayProbe: NSObject, URLSessionWebSocketDelegate {
+    var onOpen: (() -> Void)?
+    var onEvent: ((NostrEvent) -> Void)?
+    private(set) var log: [String] = []
+    private let pubkey: String
+    private var session: URLSession?
+    private var task: URLSessionWebSocketTask?
+    private let lock = NSLock()
+
+    init(pubkey: String) {
+        self.pubkey = pubkey
+        super.init()
+    }
+
+    func start() {
+        let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+        self.session = session
+        let task = session.webSocketTask(with: URL(string: "wss://nos.lol")!)
+        self.task = task
+        task.resume()
+        listen(task)
+    }
+
+    func send(_ text: String) {
+        note("send \(text.prefix(180))")
+        task?.send(.string(text)) { [weak self] error in
+            self?.note("send done \(error?.localizedDescription ?? "ok")")
+        }
+    }
+
+    func stop() {
+        task?.cancel(with: .goingAway, reason: nil)
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        note("open")
+        let filter = "{\"kinds\":[1059],\"#p\":[\"\(pubkey)\"],\"limit\":10}"
+        task?.send(.string("[\"REQ\",\"meshing\",\(filter)]")) { [weak self] error in
+            self?.note("req \(error?.localizedDescription ?? "ok")")
+        }
+        onOpen?()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        note("closed \(error?.localizedDescription ?? "clean")")
+    }
+
+    private func listen(_ task: URLSessionWebSocketTask) {
+        task.receive { [weak self] result in
+            switch result {
+            case .success(let message):
+                let text: String
+                switch message {
+                case .string(let value): text = value
+                case .data(let data): text = String(data: data, encoding: .utf8) ?? "<bytes>"
+                @unknown default: text = "?"
+                }
+                self?.note("in \(text.prefix(500))")
+                if let data = text.data(using: .utf8),
+                   let frame = try? JSONSerialization.jsonObject(with: data) as? [Any],
+                   frame.first as? String == "EVENT",
+                   frame.count >= 3,
+                   let object = frame[2] as? [String: Any],
+                   let id = object["id"] as? String,
+                   let pubkey = object["pubkey"] as? String,
+                   let created = object["created_at"] as? NSNumber,
+                   let kind = object["kind"] as? NSNumber,
+                   let content = object["content"] as? String,
+                   let sig = object["sig"] as? String {
+                    self?.onEvent?(NostrEvent(
+                        id: id,
+                        pubkey: pubkey,
+                        createdAt: created.intValue,
+                        kind: kind.intValue,
+                        tags: [],
+                        content: content,
+                        signature: sig
+                    ))
+                }
+                self?.listen(task)
+            case .failure(let error):
+                self?.note("recv \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func note(_ line: String) {
+        lock.lock()
+        log.append(line)
+        lock.unlock()
     }
 }

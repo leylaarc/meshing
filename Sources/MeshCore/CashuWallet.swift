@@ -368,7 +368,7 @@ public struct PocketWallet: Codable, Equatable {
         return .saved(amount: added, unit: unit)
     }
 
-    /// Stores notes the mint just created for this phone. They can be spent immediately.
+    /// Stores notes that are already spendable. A received token stays pending until a swap.
     public mutating func keepMinted(mintURL: String, unit: String, proofs received: [CashuProof]) throws {
         let mint = CashuCodec.canonicalMint(mintURL)
         guard !mint.isEmpty, !received.isEmpty, received.allSatisfy({ $0.amount > 0 && !$0.secret.isEmpty }) else {
@@ -386,7 +386,7 @@ public struct PocketWallet: Codable, Equatable {
         let mint = CashuCodec.canonicalMint(mintURL)
         let spentAmount = spent.reduce(0) { $0 + $1.amount }
         let receivedAmount = received.reduce(0) { $0 + $1.amount }
-        guard spentAmount > 0, spentAmount == receivedAmount else { throw PocketWalletError.invalidToken }
+        guard spentAmount > 0, receivedAmount <= spentAmount else { throw PocketWalletError.invalidToken }
         let spentIDs = Set(spent.map { Self.key(mint: mint, proof: $0) })
         let pending = proofs.filter { spentIDs.contains($0.id) && $0.state == .pending && $0.mintURL == mint && $0.unit == unit }
         guard pending.count == spentIDs.count else { throw PocketWalletError.invalidToken }
@@ -406,14 +406,26 @@ public struct PocketWallet: Codable, Equatable {
         public var proofs: [CashuProof]
     }
 
+    /// The mint already named on the notes that hold the most spendable sats.
+    public func largestMint(unit: String = "sat") -> (mintURL: String, amount: Int)? {
+        var totals: [String: Int] = [:]
+        for held in proofs where held.state == .unspent && held.unit == unit {
+            totals[held.mintURL, default: 0] += held.proof.amount
+        }
+        guard let best = totals.max(by: { $0.value < $1.value }), best.value > 0 else { return nil }
+        return (best.key, best.value)
+    }
+
     /// Unspent notes at one mint whose sum is at least `amount`.
-    public func cover(amount: Int, unit: String = "sat") -> Cover? {
+    public func cover(amount: Int, unit: String = "sat", mintURL: String? = nil) -> Cover? {
         guard amount > 0 else { return nil }
         var best: Cover?
         var bestSum = Int.max
         var bestCount = Int.max
+        let only = mintURL.map(CashuCodec.canonicalMint)
         let mints = Set(proofs.filter { $0.state == .unspent && $0.unit == unit }.map(\.mintURL))
         for mint in mints {
+            if let only, mint != only { continue }
             let held = proofs.filter { $0.state == .unspent && $0.unit == unit && $0.mintURL == mint }
             guard let picked = Self.coverSubset(held.map(\.proof), target: amount) else { continue }
             let sum = picked.reduce(0) { $0 + $1.amount }
@@ -431,12 +443,29 @@ public struct PocketWallet: Codable, Equatable {
         let mint = CashuCodec.canonicalMint(mintURL)
         let spentAmount = spent.reduce(0) { $0 + $1.amount }
         let receivedAmount = received.reduce(0) { $0 + $1.amount }
-        guard spentAmount > 0, spentAmount == receivedAmount else { throw PocketWalletError.invalidToken }
+        guard spentAmount > 0, receivedAmount <= spentAmount else { throw PocketWalletError.invalidToken }
         let spentIDs = Set(spent.map { Self.key(mint: mint, proof: $0) })
         let matching = proofs.filter { spentIDs.contains($0.id) && $0.state == .unspent && $0.mintURL == mint && $0.unit == unit }
         guard matching.count == spentIDs.count else { throw PocketWalletError.invalidToken }
         proofs.removeAll { spentIDs.contains($0.id) }
         for proof in received {
+            let id = Self.key(mint: mint, proof: proof)
+            guard !proofs.contains(where: { $0.id == id }) else { continue }
+            proofs.append(Held(id: id, mintURL: mint, unit: unit, proof: proof, state: .unspent))
+        }
+    }
+
+    /// Drops notes a mint spent on a Lightning invoice and keeps the change.
+    public mutating func finishMelt(mintURL: String, unit: String, spent: [CashuProof], change: [CashuProof]) throws {
+        let mint = CashuCodec.canonicalMint(mintURL)
+        let spentAmount = spent.reduce(0) { $0 + $1.amount }
+        let changeAmount = change.reduce(0) { $0 + $1.amount }
+        guard spentAmount > 0, changeAmount <= spentAmount else { throw PocketWalletError.invalidToken }
+        let spentIDs = Set(spent.map { Self.key(mint: mint, proof: $0) })
+        let matching = proofs.filter { spentIDs.contains($0.id) && $0.state == .unspent && $0.mintURL == mint && $0.unit == unit }
+        guard matching.count == spentIDs.count else { throw PocketWalletError.invalidToken }
+        proofs.removeAll { spentIDs.contains($0.id) }
+        for proof in change {
             let id = Self.key(mint: mint, proof: proof)
             guard !proofs.contains(where: { $0.id == id }) else { continue }
             proofs.append(Held(id: id, mintURL: mint, unit: unit, proof: proof, state: .unspent))

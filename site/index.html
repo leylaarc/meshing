@@ -4,40 +4,146 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#000000">
-  <title>Meshing</title>
-  <meta name="description" content="Messages with no signal. Meshing carries a note from phone to phone when there is no Wi-Fi and no mobile service.">
+  <title>Meshing — Messages with no signal</title>
+  <meta name="description" content="Meshing is an iPhone app for messages with no signal. Phones pass a note along when there is no Wi-Fi and no mobile service.">
+  <meta property="og:title" content="Meshing — Messages with no signal">
+  <meta property="og:description" content="An iPhone app for sealed notes from phone to phone when there is no Wi-Fi and no mobile service.">
+  <meta property="og:type" content="website">
   <link rel="icon" href="/logo.png" type="image/png">
   <link rel="apple-touch-icon" href="/logo.png">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body class="home">
+  <a class="skip" href="#content">Skip to content</a>
   <header class="bar">
-    <a class="brand" href="/">
-      <img src="/logo.png" width="22" height="22" alt="">
-      Meshing
-    </a>
-    <nav class="nav">
-      <a href="/support/">Support</a>
-      <a href="/privacy/">Privacy</a>
-    </nav>
+    <div class="bar-inner">
+      <a class="brand" href="/">
+        <img src="/logo.png" width="22" height="22" alt="">
+        Meshing
+      </a>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Menu">
+        <span class="nav-toggle-bars" aria-hidden="true"></span>
+      </button>
+      <nav class="nav" id="site-nav">
+        <a href="/how/">How it works</a>
+        <a href="/nodes/">Nodes</a>
+        <a href="/community/">Community</a>
+        <a href="/support/">Support</a>
+        <a class="nav-app" href="https://apps.apple.com/us/app/meshing/id6842364718">App Store</a>
+      </nav>
+    </div>
   </header>
 
-  <main class="wrap">
-    <section class="intro">
-      <h1>Messages with no signal.</h1>
-      <p>When there is no Wi-Fi and no mobile service, Meshing still carries a note from one phone to another. Phones in between pass it along. Only the person you wrote can read it.</p>
+  <main id="content">
+    <section class="hero shell">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="pip" aria-hidden="true"></span>On the App Store</p>
+        <h1>Messages<br>with no signal.</h1>
+        <p class="lede">When there is no Wi-Fi and no mobile service, Meshing still carries a note from one phone to another. Phones in between pass it along. Only the person you wrote can read it. A chat can also carry a payment.</p>
+        <div class="actions">
+          <a class="btn" href="https://apps.apple.com/us/app/meshing/id6842364718">App Store</a>
+          <a class="text-link" href="/how/">How a note gets there</a>
+        </div>
+      </div>
+
+      <div class="stage-hero">
+        <svg class="field" aria-hidden="true"></svg>
+        <div class="rig">
+          <button class="phone phone-back" type="button" aria-label="Bring the nearby screen forward">
+            <div class="screen">
+              <img src="/shots/nearby.png" width="1206" height="2622" alt="Nearby people in Meshing. Ley, Anon, Erik, and Sam, each a few Bluetooth hops away.">
+            </div>
+          </button>
+          <button class="phone phone-front" type="button" aria-label="Bring the chats screen forward">
+            <div class="screen">
+              <img src="/shots/chats.png" width="1206" height="2622" alt="Meshing chats on an iPhone. Short notes with Ley, Sam, Ava, Alex, and Kate.">
+            </div>
+          </button>
+        </div>
+        <svg class="joints" aria-hidden="true"></svg>
+      </div>
     </section>
 
-    <section class="stage">
-      <div class="mesh-wrap">
-        <svg id="mesh" viewBox="0 0 880 460" aria-hidden="false"></svg>
+    <section class="pass shell" id="pass">
+      <div class="pass-copy">
+        <h2>Pass a note.</h2>
+        <p class="lede">Choose who writes, then who should read it. The note moves through the phones in between. A phone that only forwards it cannot open the words.</p>
+        <p class="pass-status" id="pass-status">Ley writes to Kate.</p>
+        <div class="actions">
+          <button class="btn" type="button" id="pass-send">Send the note</button>
+          <a class="text-link" href="/how/">How a note gets there</a>
+        </div>
       </div>
-      <p class="caption" aria-live="polite">
-        <strong id="cap-title">Made on the phone</strong>
-        <span id="cap-detail">You pick a name. Meshing creates the keys here and keeps them in the iPhone keychain. There is no sign-in.</span>
-      </p>
+      <div class="pass-stage">
+        <svg id="pass-mesh" viewBox="0 0 640 300" role="img" aria-label="Five phones passing a sealed note"></svg>
+      </div>
+    </section>
+
+    <section class="chooser shell" data-tabs>
+      <div class="section-head">
+        <h2>Where the note is needed.</h2>
+      </div>
+      <div class="choice-row" role="tablist" aria-label="Where Meshing is used">
+        <button type="button" role="tab" data-tab="people" aria-selected="true">People nearby</button>
+        <button type="button" role="tab" data-tab="site" aria-selected="false" tabindex="-1">A business</button>
+        <button type="button" role="tab" data-tab="community" aria-selected="false" tabindex="-1">Community work</button>
+      </div>
+      <div class="choice-panel" data-panel="people">
+        <p class="path-kicker">The app</p>
+        <h3>For people nearby</h3>
+        <p>Install Meshing, choose a name, and write. There is no account. The keys are made on the phone and stay there. A chat can also carry a payment.</p>
+        <div class="actions">
+          <a class="btn" href="https://apps.apple.com/us/app/meshing/id6842364718">App Store</a>
+          <a class="text-link" href="/how/">How it works</a>
+        </div>
+      </div>
+      <div class="choice-panel" data-panel="site" hidden>
+        <p class="path-kicker">In the works</p>
+        <h3>For a business</h3>
+        <p>Messaging and communications in a no-service area. Put nodes in construction, mining, agriculture, or another workplace. The app is available now. The nodes are the next step.</p>
+        <div class="actions">
+          <a class="btn-line" href="/nodes/">Nodes</a>
+          <a class="text-link" href="mailto:info@meshing.io">Ask for a demonstration</a>
+        </div>
+      </div>
+      <div class="choice-panel" data-panel="community" hidden>
+        <p class="path-kicker">Public-interest program</p>
+        <h3>For community work</h3>
+        <p>Shelters, relief organizations, and nonprofit programs that still need to coordinate when coverage fails. The app is free. Write if your organization needs a deployment.</p>
+        <div class="actions">
+          <a class="btn-line" href="/community/">Community</a>
+          <a class="text-link" href="mailto:info@meshing.io?subject=Community%20program">Write about a deployment</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="close shell">
+      <div>
+        <h2>Get the iPhone app.</h2>
+        <p>No account. The keys are made on the phone and stay there.</p>
+      </div>
+      <a class="btn" href="https://apps.apple.com/us/app/meshing/id6842364718">App Store</a>
     </section>
   </main>
+
+  <footer class="foot">
+    <div class="shell foot-inner">
+      <div class="foot-brand">
+        <strong>Meshing</strong>
+        <span>Messages with no signal.</span>
+        <span>Ley Labs LLC</span>
+      </div>
+      <nav>
+        <a href="/how/">How it works</a>
+        <a href="/nodes/">Nodes</a>
+        <a href="/community/">Community</a>
+        <a href="/support/">Support</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="mailto:support@meshing.io">support@meshing.io</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="/site.js"></script>
   <script src="/mesh.js"></script>
 </body>
 </html>
