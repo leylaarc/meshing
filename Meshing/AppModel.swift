@@ -211,9 +211,26 @@ final class AppModel: ObservableObject {
     }
 
     func open(_ peer: NearbyPeer) {
+        guard !peer.isRelay else { return }
         store.openThread(peerHex: peer.id, title: peer.nickname, fingerprint: peer.fingerprint)
         store.unarchiveThread(peer.id)
         activePeer = peer.id
+    }
+
+    func isSiteNode(_ peerHex: String) -> Bool {
+        nearby.contains { $0.id == peerHex && $0.isRelay }
+    }
+
+    var visibleChats: [StoredThread] {
+        store.visibleThreads.filter { !isSiteNode($0.id) }
+    }
+
+    var archivedChats: [StoredThread] {
+        store.archivedThreads.filter { !isSiteNode($0.id) }
+    }
+
+    var archivedUnread: Int {
+        archivedChats.reduce(0) { $0 + $1.unread }
     }
 
     func beginViewing(_ peerHex: String) {
@@ -356,7 +373,7 @@ final class AppModel: ObservableObject {
 
     /// Sends notes as one chat message. If they do not add up, asks that note's mint for change first.
     func sendCashu(amount: Int, memo: String, to peerHex: String) async -> String? {
-        guard Hex.decode(peerHex) != nil else { return nil }
+        guard Hex.decode(peerHex) != nil, !isSiteNode(peerHex) else { return nil }
         do {
             try sendCashuNow(amount: amount, memo: memo, to: peerHex)
             return nil
@@ -448,7 +465,7 @@ final class AppModel: ObservableObject {
     @discardableResult
     func createGroup(title: String, people: [NearbyPeer]) -> String? {
         let trimmed = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
-        let others = people.filter { !$0.id.isEmpty && !store.isBlocked($0.id) }.prefix(7)
+        let others = people.filter { !$0.id.isEmpty && !$0.isRelay && !store.isBlocked($0.id) }.prefix(7)
         guard !trimmed.isEmpty, !others.isEmpty else { return nil }
         let id = UUID().uuidString
         var members = [GroupMember(id: selfPeerHex, name: store.nickname)]
@@ -462,6 +479,7 @@ final class AppModel: ObservableObject {
     }
 
     func send(text: String, to peerHex: String) {
+        guard !isSiteNode(peerHex) else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let thread = store.thread(for: peerHex), thread.isGroup {
             guard !trimmed.isEmpty else { return }
@@ -529,7 +547,10 @@ final class AppModel: ObservableObject {
         switch event {
         case .peers(let peers):
             nearby = peers
-            for peer in peers where !store.isBlocked(peer.id) {
+            for peer in peers where peer.isRelay {
+                store.deleteThread(peer.id)
+            }
+            for peer in peers where !peer.isRelay && !store.isBlocked(peer.id) {
                 if let key = peer.nostrPublicKey {
                     store.rememberNostrKey(key, for: peer.id)
                 }
@@ -541,7 +562,7 @@ final class AppModel: ObservableObject {
             flushNostrWaiting()
         case .incoming(let chat):
             let peerHex = chat.from.peerHex
-            guard !store.isBlocked(peerHex) else { return }
+            guard !store.isBlocked(peerHex), !isSiteNode(peerHex) else { return }
             let title = nearby.first(where: { $0.peerID == chat.from })?.nickname ?? shortName(peerHex)
             switch chat.content {
             case .text(let text):
@@ -780,7 +801,7 @@ final class AppModel: ObservableObject {
     }
 
     private func receiveText(id: String, text: String, peerHex: String, sentAt: Date) {
-        guard !store.isBlocked(peerHex) else { return }
+        guard !store.isBlocked(peerHex), !isSiteNode(peerHex) else { return }
         if store.thread(for: peerHex)?.messages.contains(where: { $0.id == id }) == true { return }
         let title = nearby.first(where: { $0.id == peerHex })?.nickname
             ?? store.thread(for: peerHex)?.title

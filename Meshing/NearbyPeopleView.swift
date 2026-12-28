@@ -53,10 +53,14 @@ struct NearbyPeopleView: View {
         .background(MeshingTheme.background)
         .foregroundStyle(MeshingTheme.text)
         .sheet(item: $selected) { peer in
-            PeerConfirmSheet(model: model, peer: peer) {
-                model.open(peer)
-                selected = nil
-                onPick()
+            if peer.isRelay {
+                NodeInfoSheet(peer: peer)
+            } else {
+                PeerConfirmSheet(model: model, peer: peer) {
+                    model.open(peer)
+                    selected = nil
+                    onPick()
+                }
             }
         }
     }
@@ -128,6 +132,34 @@ struct NearbyPeopleView: View {
         }
         .padding(.horizontal, MeshingTheme.screenInset)
         .padding(.top, 22)
+    }
+}
+
+struct NodeInfoSheet: View {
+    let peer: NearbyPeer
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Avatar(title: peer.nickname, size: 64)
+            VStack(spacing: 8) {
+                Text(peer.nickname)
+                    .font(.title3.weight(.semibold))
+                Text("Site node")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(MeshingTheme.accent)
+                Text("This is a site node near you. It extends how far messages can reach.")
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(MeshingTheme.muted)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(MeshingTheme.screenInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(MeshingTheme.background)
+        .foregroundStyle(MeshingTheme.text)
+        .presentationDetents([.medium])
+        .presentationBackground(MeshingTheme.background)
     }
 }
 

@@ -17,7 +17,7 @@ struct ChatListView: View {
                 if model.siteLink.nodeName != nil {
                     siteStatus
                 }
-                if model.store.visibleThreads.isEmpty && model.store.archivedThreads.isEmpty {
+                if model.visibleChats.isEmpty && model.archivedChats.isEmpty {
                     empty
                 } else {
                     threadList
@@ -165,7 +165,7 @@ struct ChatListView: View {
 
     private var threadList: some View {
         List {
-            if !model.store.archivedThreads.isEmpty {
+            if !model.archivedChats.isEmpty {
                 Section {
                     NavigationLink {
                         ArchivedChatsView(model: model)
@@ -180,10 +180,10 @@ struct ChatListView: View {
                                 .font(.body.weight(.semibold))
                                 .foregroundStyle(MeshingTheme.text)
                             Spacer(minLength: 8)
-                            if model.store.archivedUnread > 0 {
-                                UnreadBadge(count: model.store.archivedUnread)
+                            if model.archivedUnread > 0 {
+                                UnreadBadge(count: model.archivedUnread)
                             }
-                            Text("\(model.store.archivedThreads.count)")
+                            Text("\(model.archivedChats.count)")
                                 .font(.body)
                                 .foregroundStyle(MeshingTheme.muted)
                         }
@@ -193,7 +193,7 @@ struct ChatListView: View {
                     .listRowSeparatorTint(MeshingTheme.line)
                 }
             }
-            if model.store.visibleThreads.isEmpty {
+            if model.visibleChats.isEmpty {
                 Section {
                     Text("No one yet")
                         .font(.headline)
@@ -207,7 +207,7 @@ struct ChatListView: View {
                 }
             } else {
                 Section {
-                    ForEach(model.store.visibleThreads) { thread in
+                    ForEach(model.visibleChats) { thread in
                         threadLink(thread, archived: false)
                     }
                 }
@@ -337,7 +337,7 @@ private struct ArchivedChatsView: View {
     var body: some View {
         List {
             Section {
-                ForEach(model.store.archivedThreads) { thread in
+                ForEach(model.archivedChats) { thread in
                     NavigationLink {
                         ConversationView(model: model, peerHex: thread.id)
                     } label: {

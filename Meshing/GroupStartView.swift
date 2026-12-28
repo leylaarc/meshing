@@ -8,7 +8,7 @@ struct GroupStartView: View {
     @State private var selected: Set<String> = []
 
     private var people: [NearbyPeer] {
-        model.nearby.filter { !model.store.isBlocked($0.id) }
+        model.nearby.filter { !$0.isRelay && !model.store.isBlocked($0.id) }
     }
 
     private var trimmed: String {

@@ -512,7 +512,7 @@ private struct PaySheet: View {
     private func clearRetiredMint() {
         var trimmed = mintURL.trimmingCharacters(in: .whitespacesAndNewlines)
         while trimmed.hasSuffix("/") { trimmed.removeLast() }
-        if trimmed.lowercased() == Self.retiredMint {
+        if trimmed == Self.retiredMint {
             mintURL = ""
         }
     }
