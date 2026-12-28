@@ -3,30 +3,33 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#f4f3ee">
   <title>Privacy — Meshing</title>
   <meta name="description" content="How Meshing handles information. Chats stay on the phones in the mesh.">
   <meta property="og:title" content="Privacy — Meshing">
   <meta property="og:description" content="How Meshing handles information. Chats stay on the phones in the mesh.">
   <meta property="og:type" content="website">
-  <link rel="icon" href="/logo.png" type="image/png">
+  <link rel="icon" href="/logo-bubble.png" type="image/png">
   <link rel="apple-touch-icon" href="/logo.png">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="preload" href="/fonts/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/ibm-plex-mono-regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css?v=20261228k">
 </head>
 <body class="site">
   <a class="skip" href="#content">Skip to content</a>
   <header class="bar">
     <div class="bar-inner">
       <a class="brand" href="/">
-        <img src="/logo.png" width="22" height="22" alt="">
+        <img class="mark" src="/logo-bubble.png" width="32" height="32" alt="">
         Meshing
       </a>
       <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Menu">
         <span class="nav-toggle-bars" aria-hidden="true"></span>
       </button>
       <nav class="nav" id="site-nav">
+        <a href="/">Home</a>
         <a href="/how/">How it works</a>
-        <a href="/nodes/">Nodes</a>
+        <a href="/nodes/">Nodes for business</a>
         <a href="/community/">Community</a>
         <a href="/support/">Support</a>
         <a class="nav-app" href="https://apps.apple.com/us/app/meshing/id6842364718">App Store</a>
@@ -34,59 +37,87 @@
     </div>
   </header>
   <article class="legal" id="content">
-    <h1>Privacy</h1>
-    <p class="date">December 23, 2026</p>
-    <p>Meshing is an iPhone app for notes between nearby phones. It has no account. The developer does not run a server, and does not receive your name, your messages, or your keys.</p>
+    <header class="legal-head">
+      <p class="kicker">Legal</p>
+      <h1>Privacy</h1>
+      <p class="date">December 24, 2026</p>
+    </header>
+    <div class="legal-body">
+    <p>Meshing is an iPhone app for messages when there is no Wi-Fi and no mobile service. Phones pass a message along over Bluetooth. You pick a name on this phone. Your name, messages, and keys stay on the phone. Use of the app is also covered by the <a href="/terms/">terms</a>.</p>
 
     <h2>On your phone</h2>
     <p>The name you pick is saved on this phone. Your chatting keys are created on this phone and kept in the iOS keychain. Chats, the public key of each person you write, and people you block stay in the app’s files on this phone.</p>
-    <p>A chat can stay, clear a day after each message, clear a week after each message, or clear when you leave the app. You can delete a chat. Deleting Meshing removes what the app stored.</p>
-    <p>If you back up this iPhone, Apple’s backup can include those files and keys. Meshing does not receive the backup.</p>
+    <p>A chat can stay, clear a day after each message, clear a week after each message, or clear when you leave the app. You can delete a chat. Delete everything in Meshing removes the chats, the name, the keys, and any satoshis on this phone. Deleting Meshing removes the chats and the other files the app stored on this phone.</p>
+    <p>If you back up this iPhone, Apple’s backup can include the chats, the name, and the chatting keys. The backup stays with Apple. The key that seals satoshis on this phone is left out of a backup.</p>
 
     <h2>What nearby phones see</h2>
-    <p>Your phone tells nearby phones the name you picked and the public keys they need to reach you. The name is a label. Anyone nearby can choose any name. Compare keys in person when the note is sensitive.</p>
-    <p>A note is encrypted to the person you chose. A phone that only forwards it cannot read the words. It can see that a message is passing, which phones it is between, and the time. Your phone forwards other people’s notes the same way.</p>
+    <p>Your phone tells nearby phones the name you picked and the public keys they need to reach you. The name is a label. Anyone nearby can choose any name. Compare keys in person when the message is sensitive.</p>
+    <p>A message is fully encrypted to the person you chose. A phone that only forwards it cannot read the words. It can see that a message is passing, which phones it is between, and the time. Your phone forwards other people’s messages the same way.</p>
     <p>Blocking someone hides later messages from that phone on yours. They are not told, and the block stays on this phone.</p>
 
+    <h2>Nodes</h2>
+    <p>A Meshing node can carry a message the same way a phone in the middle can. The node cannot read the words. It can see that a message is passing and when. If the other phone is locked, a node can hold a sealed copy for up to a day and hand it over when that phone is back. The node cannot open that copy.</p>
+    <p>We install nodes for a business rental and for the community program. Those nodes forward messages. The messages stay sealed.</p>
+
     <h2>When you are apart</h2>
-    <p>After two phones have met, each one keeps the other’s Nostr key. A private note that Bluetooth did not take is sealed and handed to public relays as soon as this phone has internet. A private note Bluetooth already took waits until that phone has not been heard for about 20 seconds, then goes the same way. A notice that the note arrived can go out even while that phone is nearby. A group note is sealed once for each member and takes that same path. A person who is not in the group does not get a copy. The relays are relay.damus.io, nos.lol, relay.primal.net, and offchain.pub. A relay can see this phone’s internet address, which key the note is for, and when it arrived. It cannot read the words, and it does not learn who sent it. The developer does not run these relays and does not receive the note. Someone you have not met cannot open a chat this way.</p>
+    <p>After two phones have met, each one keeps the other’s Nostr key. A private message that Bluetooth did not take is sealed and handed to public relays as soon as this phone has internet. A private message Bluetooth already took waits until that phone has not been heard for about 20 seconds, then goes the same way. A notice that the message arrived can go out even while that phone is nearby. A group message is sealed once for each member and takes that same path. A person who is not in the group does not get a copy.</p>
+    <p>The relays are relay.damus.io, nos.lol, relay.primal.net, and offchain.pub. A relay can see this phone’s internet address, which key the message is for, and when it arrived. It cannot read the words, and it does not learn who sent it. We do not run these relays, and the message stays sealed. Someone you have not met cannot open a chat this way.</p>
 
     <h2>Bluetooth and notifications</h2>
     <p>Meshing uses Bluetooth to find nearby phones and pass messages along, including while the phone is locked. It does not use your location, your contacts, your photos, or an advertising identifier.</p>
     <p>If you allow notifications, a new message can appear on this phone’s lock screen, including the text. That notice stays on this phone and is cleared when you open Meshing. You can turn notifications off in iOS Settings.</p>
 
     <h2>Payments</h2>
-    <p>This phone can hold Cashu notes and send them in a chat. The mint holds the bitcoin. This phone only holds the notes. Deleting Meshing, erasing the phone, or moving to a new phone removes the notes. The key that seals them stays on this phone and is left out of a backup. There is no account, and they cannot be brought back. Cash them out first, or send them on. To add notes, this phone uses the place already holding bitcoin on it. If there is none, you paste that place's link. This phone does not pick one. It asks that mint for a Lightning invoice. The mint learns the amount and that this phone asked. Paying the invoice happens in a Lightning wallet. When the mint says it is paid, this phone asks for the notes. To cash out, paste a Lightning invoice. This phone sends that invoice to the mint named on the notes it spends. That mint learns the invoice, including the amount and any note written into it, pays the person who wrote it, and returns the change. Mint requests go through Tor, and they do not fall back to a direct connection. If Tor is not ready, this phone does not ask. If a send does not match the notes on this phone, it asks the mint already named on those notes for change. It also sends a received note to that note's mint and replaces it with a new note. The mint learns that this phone asked for the swap, and the sender's copy stops working once the mint accepts. Until then, the chat shows the payment as on the way. A Lightning link in a message opens another wallet. A signed payment from another wallet is dropped. This phone does not keep it and does not submit it.</p>
+    <p>A chat can send satoshis, small pieces of bitcoin. This phone holds Cashu notes. The mint holds the bitcoin. The notes are sealed on this phone. Deleting Meshing, deleting everything in the app, erasing the phone, or moving to a new phone removes the notes. There is no account, and they cannot be brought back. Cash them out first, or send them on.</p>
+    <p>To add notes, this phone uses the mint already holding bitcoin on it. If there is none, you paste that mint’s link. This phone does not pick one, and it saves the link you use. It asks that mint for a Lightning invoice. The mint learns the amount and that this phone asked. Paying the invoice happens in a Lightning wallet. When the mint says it is paid, this phone asks for the notes.</p>
+    <p>To cash out, paste a Lightning invoice. This phone sends that invoice to the mint named on the notes it spends. That mint learns the invoice, including the amount and any note written into it, pays the person who wrote it, and returns the change.</p>
+    <p>Mint requests go through Tor, and they do not fall back to a direct connection. If Tor is not ready, this phone does not ask. If a send does not match the notes on this phone, it asks the mint already named on those notes for change. It also sends a received note to that note’s mint and replaces it with a new note. The mint learns that this phone asked for the swap, and the sender’s copy stops working once the mint accepts. Until then, the chat shows the payment as on the way. A Lightning link in a message opens another wallet. A signed payment from another wallet is dropped. This phone does not keep it and does not submit it.</p>
 
     <h2>Children</h2>
     <p>Meshing is not directed at children under 13, and it does not ask anyone’s age.</p>
 
     <h2>This website</h2>
-    <p>meshing.io is a static website. It does not use accounts, cookies, or analytics, and it does not collect personal information. The app does not include third-party advertising or tracking.</p>
+    <p>meshing.io is a static website. It does not use accounts, cookies, or analytics, and it does not collect personal information. Fonts are served from this website. The app does not include third-party advertising or tracking. Links to the App Store and to email leave this website.</p>
+    <p>If you write to us, we receive the email address you use and what you send. Questions about the app go to <a href="mailto:support@meshing.io">support@meshing.io</a>. Questions about nodes for a business or the community program go to <a href="mailto:info@meshing.io">info@meshing.io</a>.</p>
 
     <h2>Contact</h2>
     <p>Questions about privacy, or a problem with the app, go to <a href="mailto:support@meshing.io">support@meshing.io</a>.</p>
 
     <h2>Changes</h2>
     <p>If this page changes, the date at the top changes with it.</p>
+    </div>
   </article>
   <footer class="foot">
-    <div class="shell foot-inner">
+    <div class="shell foot-grid">
       <div class="foot-brand">
         <strong>Meshing</strong>
-        <span>Messages with no signal.</span>
+        <span>Messages with no signal</span>
         <span>Ley Labs LLC</span>
       </div>
       <nav>
+        <h2>Product</h2>
         <a href="/how/">How it works</a>
-        <a href="/nodes/">Nodes</a>
+        <a href="https://apps.apple.com/us/app/meshing/id6842364718">App Store</a>
+        <a href="/nodes/">Nodes for business</a>
         <a href="/community/">Community</a>
+      </nav>
+      <nav>
+        <h2>Company</h2>
         <a href="/support/">Support</a>
         <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <nav>
+        <h2>Contact</h2>
         <a href="mailto:support@meshing.io">support@meshing.io</a>
+        <a href="mailto:info@meshing.io">info@meshing.io</a>
       </nav>
     </div>
+    <div class="shell foot-base">
+      <span>© 2026 Ley Labs LLC</span>
+      <span>meshing.io</span>
+    </div>
   </footer>
-  <script src="/site.js"></script>
+  <script src="/site.js?v=20261228k"></script>
 </body>
 </html>

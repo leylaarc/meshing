@@ -2,6 +2,21 @@
   const toggle = document.querySelector(".nav-toggle");
   const nav = document.getElementById("site-nav");
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const bar = document.querySelector(".bar");
+  const film = document.querySelector(".hero-film");
+
+  if (film && reduce) {
+    film.pause();
+    film.removeAttribute("autoplay");
+  }
+
+  if (bar && document.body.classList.contains("home")) {
+    const paintBar = function () {
+      bar.classList.toggle("is-solid", window.scrollY > 28);
+    };
+    paintBar();
+    window.addEventListener("scroll", paintBar, { passive: true });
+  }
 
   if (toggle && nav) {
     function setOpen(open) {
@@ -81,30 +96,30 @@
     construction: {
       from: "Crew",
       to: "Office",
-      caption: "A note from the yard to the office",
-      title: "Crews across a yard or a structure.",
-      detail: "A short note from one end of the site to the other, when coverage is incomplete and people are not standing together."
+      caption: "A message from the yard to the office",
+      title: "Keep crews and the office connected",
+      detail: "Messaging from one end of the site to the other."
     },
     mining: {
       from: "Face",
       to: "Gate",
-      caption: "A note from the face to the gate",
-      title: "Work that sits past ordinary radio.",
-      detail: "People spread through a site, with no reliable mobile service, still need a way to pass a sealed note."
+      caption: "A message from the face to the gate",
+      title: "Communication across the mine",
+      detail: "Teams at the face and at the gate can still message."
     },
     agriculture: {
       from: "Field",
       to: "Barn",
-      caption: "A note from the field to the barn",
-      title: "A farm is larger than a room.",
-      detail: "Staff in the field and staff at the buildings can write when the network does not reach the whole property."
+      caption: "A message from the field to the barn",
+      title: "Coverage across the farm",
+      detail: "People in the field and at the buildings can stay in contact."
     },
     remote: {
       from: "Camp",
       to: "Post",
-      caption: "A note across a site with no carrier",
-      title: "A site with no carrier at all.",
-      detail: "The same phones, the same seal, and nodes that stay in place so the note can cross the gap."
+      caption: "A message across a site with no service",
+      title: "A remote site with no service",
+      detail: "Installed nodes keep the team connected across the site."
     }
   };
 
@@ -138,23 +153,23 @@
     const status = document.getElementById("pass-status");
     const send = document.getElementById("pass-send");
     const people = [
-      { id: "ley", name: "Ley", x: 78, y: 168 },
+      { id: "dan", name: "Dan", x: 78, y: 168 },
       { id: "anon", name: "Anon", x: 214, y: 78 },
       { id: "erik", name: "Erik", x: 352, y: 214 },
       { id: "sam", name: "Sam", x: 478, y: 92 },
-      { id: "kate", name: "Kate", x: 562, y: 214 }
+      { id: "liz", name: "Liz", x: 562, y: 214 }
     ];
     const hops = [
-      ["ley", "anon"],
+      ["dan", "anon"],
       ["anon", "erik"],
       ["erik", "sam"],
-      ["sam", "kate"],
-      ["ley", "erik"],
+      ["sam", "liz"],
+      ["dan", "erik"],
       ["anon", "sam"]
     ];
-    const route = ["ley", "anon", "erik", "sam", "kate"];
-    let fromId = "ley";
-    let toId = "kate";
+    const route = ["dan", "anon", "erik", "sam", "liz"];
+    let fromId = "dan";
+    let toId = "liz";
     let running = false;
 
     function person(id) {
@@ -186,7 +201,7 @@
       const b = person(pair[1]);
       passSvg.appendChild(el("line", {
         x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-        stroke: "#9ed1ff", "stroke-width": "2", opacity: "0.35"
+        stroke: "#1d4f73", "stroke-width": "1.8", opacity: "0.55"
       }));
     });
 
@@ -224,8 +239,8 @@
     });
 
     const packet = el("g", { id: "pass-packet", visibility: "hidden" });
-    packet.appendChild(el("circle", { r: "11", fill: "#9ed1ff", opacity: "0.28" }));
-    packet.appendChild(el("circle", { r: "4.5", fill: "#9ed1ff" }));
+    packet.appendChild(el("circle", { r: "11", fill: "#1d4f73", opacity: "0.22" }));
+    packet.appendChild(el("circle", { r: "4.5", fill: "#1d4f73" }));
     passSvg.appendChild(packet);
 
     function pathBetween(start, end) {

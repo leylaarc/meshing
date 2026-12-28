@@ -3,30 +3,33 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#f4f3ee">
   <title>Support — Meshing</title>
-  <meta name="description" content="Contact Meshing for app support, business node demonstrations, and community deployments.">
+  <meta name="description" content="Contact Meshing for app support, business node rental, and community deployments.">
   <meta property="og:title" content="Support — Meshing">
   <meta property="og:description" content="Write to Meshing about the app, nodes for a business, or a community deployment.">
   <meta property="og:type" content="website">
-  <link rel="icon" href="/logo.png" type="image/png">
+  <link rel="icon" href="/logo-bubble.png" type="image/png">
   <link rel="apple-touch-icon" href="/logo.png">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="preload" href="/fonts/manrope-variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/ibm-plex-mono-regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css?v=20261228k">
 </head>
 <body class="site">
   <a class="skip" href="#content">Skip to content</a>
   <header class="bar">
     <div class="bar-inner">
       <a class="brand" href="/">
-        <img src="/logo.png" width="22" height="22" alt="">
+        <img class="mark" src="/logo-bubble.png" width="32" height="32" alt="">
         Meshing
       </a>
       <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Menu">
         <span class="nav-toggle-bars" aria-hidden="true"></span>
       </button>
       <nav class="nav" id="site-nav">
+        <a href="/">Home</a>
         <a href="/how/">How it works</a>
-        <a href="/nodes/">Nodes</a>
+        <a href="/nodes/">Nodes for business</a>
         <a href="/community/">Community</a>
         <a href="/support/" aria-current="page">Support</a>
         <a class="nav-app" href="https://apps.apple.com/us/app/meshing/id6842364718">App Store</a>
@@ -36,69 +39,76 @@
 
   <main id="content">
     <section class="page-hero shell">
-      <p class="eyebrow">Contact</p>
-      <h1>Support.</h1>
-      <p class="lede">Questions about the app, a problem on a phone, nodes for a business, or a community deployment. Write to the address that matches the request.</p>
+      <p class="kicker">Support</p>
+      <h1>Support</h1>
+      <p class="lede">Write to the address that matches the request.</p>
     </section>
 
     <section class="uses shell">
       <div class="support-list">
         <a href="mailto:support@meshing.io">
           <strong>The app</strong>
-          <span>A question or a problem. Include the iPhone model, the iOS version, and what you expected to happen.</span>
+          <span>A question or a problem with Meshing on iPhone.</span>
           <em>support@meshing.io</em>
         </a>
-        <a href="mailto:info@meshing.io?subject=Business%20nodes">
+        <a href="mailto:info@meshing.io?subject=Business%20node%20information">
           <strong>A business</strong>
-          <span>Nodes for construction, mining, agriculture, or another workplace. Tell us the setting and where coverage fails.</span>
+          <span>Node rental. We install the nodes. Request information for your workplace.</span>
           <em>info@meshing.io</em>
         </a>
         <a href="mailto:info@meshing.io?subject=Community%20program">
           <strong>Community work</strong>
-          <span>Shelters and nonprofit programs. Write with the organization, the setting, and who needs to communicate.</span>
+          <span>Community program. We install nodes for community service organizations.</span>
           <em>Community program</em>
         </a>
       </div>
     </section>
 
     <section class="band shell">
-      <div class="split">
-        <div>
-          <h2>Before you write.</h2>
-          <ul class="plain-list">
-            <li><strong>Force-quitting stops Meshing.</strong> The app has to be running, or recently running, for the phone to take part.</li>
-            <li><strong>Finding someone new needs one phone open.</strong> A locked phone can still reach people it has already found.</li>
-            <li><strong>Bluetooth must be on.</strong> Meshing uses Bluetooth to find nearby phones and pass notes along.</li>
-          </ul>
-        </div>
-        <div>
-          <h2>Privacy questions.</h2>
-          <p class="lede">How Meshing handles information is described on the privacy page. The developer does not receive your name, your messages, or your keys.</p>
-          <div class="actions">
-            <a class="text-link" href="/privacy/">Read the privacy page</a>
-          </div>
-        </div>
-      </div>
+      <p class="kicker">The app</p>
+      <h2>Things to know</h2>
+      <ul class="plain-list">
+        <li><strong>Keep Meshing running</strong> Force-quitting stops this phone from sending, receiving, or passing messages along.</li>
+        <li><strong>Bluetooth must be on</strong> Meshing uses Bluetooth to find nearby phones. Wi-Fi and mobile service can be off.</li>
+        <li><strong>The other phone needs Meshing</strong> Both people use the app. Nearby phones can pass a message along when the two phones are not next to each other.</li>
+        <li><strong>Your name and keys stay on the phone</strong> You pick a name on this phone. The keys are made here and stay here.</li>
+        <li><strong>Keep a copy of what you need</strong> Chats stay on this phone. Cash out or send on any satoshis before you remove the app.</li>
+        <li><strong>Privacy and terms</strong> Your name, messages, and keys stay on the phone. <a class="text-link" href="/privacy/">Privacy</a> · <a class="text-link" href="/terms/">Terms</a></li>
+      </ul>
     </section>
   </main>
 
   <footer class="foot">
-    <div class="shell foot-inner">
+    <div class="shell foot-grid">
       <div class="foot-brand">
         <strong>Meshing</strong>
-        <span>Messages with no signal.</span>
+        <span>Messages with no signal</span>
         <span>Ley Labs LLC</span>
       </div>
       <nav>
+        <h2>Product</h2>
         <a href="/how/">How it works</a>
-        <a href="/nodes/">Nodes</a>
+        <a href="https://apps.apple.com/us/app/meshing/id6842364718">App Store</a>
+        <a href="/nodes/">Nodes for business</a>
         <a href="/community/">Community</a>
+      </nav>
+      <nav>
+        <h2>Company</h2>
         <a href="/support/">Support</a>
         <a href="/privacy/">Privacy</a>
+        <a href="/terms/">Terms</a>
+      </nav>
+      <nav>
+        <h2>Contact</h2>
         <a href="mailto:support@meshing.io">support@meshing.io</a>
+        <a href="mailto:info@meshing.io">info@meshing.io</a>
       </nav>
     </div>
+    <div class="shell foot-base">
+      <span>© 2026 Ley Labs LLC</span>
+      <span>meshing.io</span>
+    </div>
   </footer>
-  <script src="/site.js"></script>
+  <script src="/site.js?v=20261228k"></script>
 </body>
 </html>

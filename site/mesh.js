@@ -131,9 +131,7 @@
     clearTimeout(timer);
     if (document.hidden) return;
     timer = setTimeout(function () {
-      const facts = route.filter(function (id) { return points[id].title; });
-      const at = facts.indexOf(selected);
-      go(facts[(at + 1) % facts.length]);
+      go((selected + 1) % storyButtons.length);
     }, reduce ? 4200 : 2600);
   }
 
@@ -208,10 +206,10 @@
       y1: from.y,
       x2: to.x,
       y2: to.y,
-      stroke: "#9ed1ff",
-      "stroke-width": "2.5",
+      stroke: "#1d4f73",
+      "stroke-width": "1.8",
       "stroke-linecap": "round",
-      opacity: "0.45"
+      opacity: "0.42"
     }));
   });
 
@@ -251,8 +249,8 @@
     visibility: "hidden",
     transform: "translate(" + points[0].x + " " + points[0].y + ")"
   });
-  traveler.appendChild(el("circle", { r: "26", fill: "#9ed1ff", opacity: "0.28" }));
-  traveler.appendChild(el("circle", { r: "9", fill: "#9ed1ff" }));
+  traveler.appendChild(el("circle", { r: "26", fill: "#1d4f73", opacity: "0.2" }));
+  traveler.appendChild(el("circle", { r: "9", fill: "#1d4f73" }));
   svg.appendChild(traveler);
 
   }
@@ -384,8 +382,8 @@
     field.setAttribute("preserveAspectRatio", "none");
     field.replaceChildren();
     const glow = el("radialGradient", { id: "field-bloom", cx: "50%", cy: "46%", r: "62%" });
-    glow.appendChild(el("stop", { offset: "0%", "stop-color": "#9ed1ff", "stop-opacity": "0.14" }));
-    glow.appendChild(el("stop", { offset: "75%", "stop-color": "#9ed1ff", "stop-opacity": "0" }));
+    glow.appendChild(el("stop", { offset: "0%", "stop-color": "#1d4f73", "stop-opacity": "0.08" }));
+    glow.appendChild(el("stop", { offset: "75%", "stop-color": "#1d4f73", "stop-opacity": "0" }));
     const defs = el("defs", {});
     defs.appendChild(glow);
     field.appendChild(defs);
@@ -398,10 +396,10 @@
         y1: from.y,
         x2: to.x,
         y2: to.y,
-        stroke: "#9ed1ff",
-        "stroke-width": "2.5",
+        stroke: "#1d4f73",
+        "stroke-width": "1.8",
         "stroke-linecap": "round",
-        opacity: "0.45"
+        opacity: "0.55"
       }));
     });
     placed.forEach(function (point, i) {
